@@ -84,3 +84,39 @@ export function studentUrl(code) {
 }
 
 export const LETTERS = "ABCDEFGHIJ";
+
+// ---- 分組：座號寫法「1-5」「1,3,5」「1-3,8」都可以 ----
+export function parseSeats(str) {
+  const out = [];
+  for (const part of String(str || "").split(/[,，、\s]+/)) {
+    const m = part.match(/^(\d+)\s*[-~～－到]\s*(\d+)$/);
+    if (m) { for (let n = Number(m[1]); n <= Number(m[2]); n++) out.push(n); }
+    else if (/^\d+$/.test(part)) out.push(Number(part));
+  }
+  return out;
+}
+// 這個座號在第幾組（從 0 開始；不在任何一組回傳 -1）
+export function groupOfSeat(groups, seat) {
+  return (groups || []).findIndex((g) => parseSeats(g.seats).includes(seat));
+}
+
+// ---- 倒數計時：頁面上所有 [data-ends] 的元素每半秒更新 ----
+export function fmtLeft(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+export function timerHtml(s) {
+  const t = s && s.timer;
+  if (!t || !t.endsAt || s.state !== "answering") return "";
+  return `<span class="countdown" data-ends="${t.endsAt}">⏱ ${fmtLeft(t.endsAt - Date.now())}</span>`;
+}
+const tickFns = [];
+export function onTick(fn) { tickFns.push(fn); }
+setInterval(() => {
+  document.querySelectorAll("[data-ends]").forEach((el) => {
+    const left = Number(el.dataset.ends) - Date.now();
+    el.textContent = "⏱ " + (left > 0 ? fmtLeft(left) : "時間到");
+    el.classList.toggle("urgent", left <= 10000);
+  });
+  tickFns.forEach((fn) => { try { fn(); } catch (e) { /* 忽略 */ } });
+}, 500);

@@ -2,7 +2,9 @@
 import {
   auth, db, doc, getDoc, setDoc, collection, getDocs, onSnapshot, serverTimestamp,
   onAuthStateChanged, signOut, signInGoogle, signInSeat, resolveImage, esc, $, LETTERS,
+  groupOfSeat, timerHtml,
 } from "./firebase.js";
+import { createPad } from "./draw.js";
 import { ALLOW_SEAT_LOGIN } from "./config.js";
 import { initTextSize } from "./textsize.js";
 
@@ -24,6 +26,7 @@ let session = null;
 let renderKey = "";
 let mine = null;     // 我這一題已送出的答案
 let draft = { choice: null, text: "" };
+let pad = null;      // 畫圖題的畫板（換頁才重新建立，畫面重畫時接回去）
 
 if (ALLOW_SEAT_LOGIN) $("#seat-login").classList.remove("hidden");
 
@@ -148,6 +151,7 @@ async function onSession() {
   renderKey = key;
   if (indexChanged) {
     mine = null; draft = { choice: null, text: "", match: [], multi: [] };
+    pad = null;
     const r = await getDoc(doc(db, "sessions", code, "responses", `${user.uid}_${s.index}`)).catch(() => null);
     if (r && r.exists()) {
       mine = r.data();
@@ -172,9 +176,10 @@ function render() {
   const isMatch = a.type === "match";
   const isMulti = a.type === "multi" && (a.options || []).length;
   const correctSet = revealed ? s.reveal?.answers || [] : [];
-  const needText = a.type === "text" || ((a.type === "choice" || isMatch || a.type === "multi") && a.askReason);
+  const isDraw = a.type === "draw";
+  const needText = a.type === "text" || ((a.type === "choice" || isMatch || a.type === "multi" || isDraw) && a.askReason);
 
-  let html = `<div class="muted small">第 ${s.index + 1} / ${s.total} 頁</div>
+  let html = `<div class="row"><span class="muted small grow">第 ${s.index + 1} / ${s.total} 頁</span>${timerHtml(s)}</div>
     <div class="prompt">${esc(a.prompt)}</div>
     ${a.image ? `<div class="q-image"><img data-img="${esc(a.image)}" alt=""></div>` : ""}`;
 
@@ -202,6 +207,14 @@ function render() {
     return;
   }
 
+  if (isDraw) {
+    const gi = groupOfSeat(a.groups, profile.seat);
+    const g = gi >= 0 ? a.groups[gi] : null;
+    html += g
+      ? `<div class="draw-task"><div class="small">你是 <b>${esc(g.name)}</b>，你們要畫的句子：</div><div class="draw-text">${esc(g.text)}</div></div>`
+      : `<div class="status-bar wait">老師沒有把 ${profile.seat} 號分到任何一組，請問老師要畫哪一句</div>`;
+    html += `<div id="pad-mount"></div>`;
+  }
   if (hasOptions) {
     html += `<div class="options">${a.options.map((o, i) => {
       let cls = draft.choice === i ? "selected" : "";
@@ -232,7 +245,7 @@ function render() {
     }).join("")}</div>`;
   }
   if (needText) {
-    const label = a.type === "text" ? "你的答案" : (a.reasonLabel || "你是怎麼判斷的？");
+    const label = a.type === "text" ? "你的答案" : (a.reasonLabel || (isDraw ? "你們畫的是句子裡的哪個字？" : "你是怎麼判斷的？"));
     html += `<label class="field"><span>${esc(label)}</span>
       <textarea id="ans-text" ${editable ? "" : "disabled"} placeholder="寫下你的想法…">${esc(draft.text)}</textarea></label>`;
   }
@@ -268,6 +281,14 @@ function render() {
   html += sharedHtml(s);
   card.innerHTML = html;
   loadImages(card);
+  if (isDraw) {
+    if (!pad) {
+      pad = createPad();
+      if (mine?.drawing) pad.setBackground(mine.drawing);
+    }
+    pad.setEnabled(editable);
+    $("#pad-mount").appendChild(pad.el);
+  }
 
   card.querySelectorAll(".opt").forEach((b) => b.onclick = () => {
     draft.choice = Number(b.dataset.i);
@@ -298,6 +319,7 @@ function sharedHtml(s) {
     return `<div class="shared"><div class="shared-head">📺 大螢幕：${head}</div>
       ${p.items.map((it) => `<div class="shared-card">
         <div class="lbl">${it.who ? esc(it.who) : `想法 ${esc(it.label)}`}</div>
+        ${it.img ? `<img class="shared-img" data-img="${esc(it.img)}" alt="">` : ""}
         ${it.choice != null && a.options ? `<div><b>${LETTERS[it.choice]}. ${esc(a.options[it.choice])}</b></div>` : ""}
         ${it.multi ? `<div><b>${it.multi.map((k) => `${LETTERS[k]}. ${esc((a.options || [])[k])}`).join("、")}</b></div>` : ""}
         ${it.pairs ? (a.left || []).map((l, k) => `<div>${esc(l)} → <b>${esc(it.pairs[k] || "？")}</b></div>`).join("") : ""}
@@ -325,7 +347,9 @@ async function submit(hasOptions, needText) {
   const isMulti = s.activity.type === "multi";
   if (isMulti && !draft.multi.length) return toast("請至少選一個");
   if (isMatch && (s.activity.left || []).some((_, i) => !draft.match[i])) return toast("每一個都要配對喔");
-  if (needText && !draft.text.trim()) return toast(s.activity.type === "text" ? "請寫下你的答案" : "請寫下你的判斷理由");
+  const isDraw = s.activity.type === "draw";
+  if (isDraw && (!pad || pad.isEmpty())) return toast("還沒有畫喔");
+  if (needText && !draft.text.trim()) return toast(s.activity.type === "text" ? "請寫下你的答案" : isDraw ? "請寫下你們畫的是哪個字" : "請寫下你的判斷理由");
   // 送出後會鎖定：先按一次變成確認，再按一次才真的送出（不用跳出視窗）
   if (s.lock && !confirmArmed) {
     confirmArmed = true;
@@ -344,6 +368,7 @@ async function submit(hasOptions, needText) {
     choice: hasOptions ? draft.choice : null, text: needText ? draft.text.trim() : "",
     ...(isMatch ? { match: (s.activity.left || []).map((_, i) => draft.match[i] || "") } : {}),
     ...(isMulti ? { multi: [...draft.multi] } : {}),
+    ...(isDraw ? { drawing: pad.toDataURL(), group: groupOfSeat(s.activity.groups, profile.seat) } : {}),
     at: serverTimestamp(),
   };
   const btn = $("#btn-submit"); btn.disabled = true;

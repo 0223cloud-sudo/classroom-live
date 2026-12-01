@@ -245,3 +245,46 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
 .shared-card .lbl { font-size: .85rem; color: var(--accent); font-weight: 700; }
 .shared-card .txt { white-space: pre-wrap; }
 .shared .bar-row { margin-bottom: 6px; }
+
+/* ---- 畫圖題（學生平板）---- */
+.draw-task { margin: 12px 0; padding: 10px 14px; border-radius: 12px; background: var(--wait-soft); border-left: 6px solid var(--wait); }
+.draw-text { font-size: 1.5rem; font-weight: 800; letter-spacing: .05em; }
+.pad { margin: 12px 0; }
+.pad-tools { display: grid; gap: 8px; margin-bottom: 8px; }
+.pad-colors { display: flex; flex-wrap: wrap; gap: 8px; }
+.pad-color { width: 40px; height: 40px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px var(--line); cursor: pointer; touch-action: manipulation; }
+.pad-color.on { box-shadow: 0 0 0 3px var(--accent); }
+.pad-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pad-row .btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.pad canvas { display: block; width: 100%; height: auto; aspect-ratio: 10 / 7; background: #fff; border: 2px solid var(--line); border-radius: 12px; touch-action: none; cursor: crosshair; }
+.pad.locked .pad-tools { opacity: .4; pointer-events: none; }
+.pad.locked canvas { cursor: default; border-style: dashed; }
+.shared-img { width: 100%; border-radius: 8px; margin: 6px 0; background: #fff; }
+
+/* ---- 倒數計時 ---- */
+.countdown { display: inline-block; font-weight: 800; color: var(--accent); background: var(--accent-soft); padding: 2px 12px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.countdown.urgent { color: #fff; background: var(--bad); }
+.timer-row { margin-bottom: 8px; }
+
+/* ---- 畫圖題（老師控制台）---- */
+.draw-sec { margin-bottom: 10px; }
+.draw-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 4px; }
+.draw-ans img { width: 100%; aspect-ratio: 10 / 7; object-fit: contain; background: #fff; border-radius: 6px; border: 1px solid var(--line); }
+.draw-ans .btn { margin-top: 4px; width: 100%; }
+
+/* ---- 畫圖題、長卷（投影畫面）---- */
+.s-groups { display: flex; flex-wrap: wrap; gap: .4em; }
+.s-groups span { padding: .25em .8em; border-radius: 999px; background: var(--wait-soft); color: var(--wait); font-weight: 800; }
+.s-card.has-img { padding: .5em; }
+.s-drawing { width: 100%; max-height: 62vh; object-fit: contain; background: #fff; border-radius: 10px; margin-top: .2em; }
+.s-scroll { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22vw, 260px), 1fr)); gap: 1.2vw; background: #f1e7d0; padding: 1.2vw; border-radius: 16px; }
+.s-scroll-item { background: #fff; border-radius: 10px; padding: .3em; box-shadow: var(--shadow); }
+.s-scroll-img { aspect-ratio: 10 / 7; display: grid; place-items: center; }
+.s-scroll-img img { width: 100%; height: 100%; object-fit: contain; }
+.s-scroll-cap { font-size: .6em; padding: .2em .3em; }
+.s-scroll-cap b { color: var(--accent); margin-right: .2em; }
+.screen-body { justify-content: safe center; }
+.many { font-size: .78em; }
+.s-split .s-side.many { font-size: .62em; }
+.many .s-prompt { font-size: 1.3em; }
+.many .s-opt, .many .s-match-row { padding-top: .2em; padding-bottom: .2em; }

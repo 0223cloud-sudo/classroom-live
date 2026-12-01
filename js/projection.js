@@ -1,5 +1,5 @@
 // 投影畫面：screen.html 與老師控制台的「切到投影畫面」共用
-import { esc, resolveImage, studentUrl, LETTERS } from "./firebase.js";
+import { esc, resolveImage, studentUrl, LETTERS, timerHtml } from "./firebase.js";
 
 export function qrSvg(text) {
   // qrcode-generator（由 <script> 載入成全域變數 qrcode）
@@ -17,6 +17,7 @@ export async function renderScreen(root, s) {
   const p = s.projection || { mode: "question" };
   const a = s.activity || {};
   const top = `<div class="screen-top"><span>${esc(s.className)}・${esc(s.lessonTitle)}</span>
+    ${timerHtml(s)}
     <span>課堂代碼 <b>${esc(s.code)}</b>・${s.state === "lobby" ? "等待開始" : `第 ${s.index + 1} / ${s.total} 頁`}</span></div>`;
   let body = "";
 
@@ -59,16 +60,30 @@ export async function renderScreen(root, s) {
       <div class="muted" style="margin-top:.6em;font-size:.75em">已作答 ${p.answered ?? 0} 人</div>`;
   } else if (p.mode === "answers") {
     const items = p.items || [];
-    const head = p.kind === "wrong" ? "🎭 有同學這樣想，哪裡誤會了呢？" : items.length > 1 ? "💬 看看大家的想法" : "💬 看看這個想法";
+    const head = p.kind === "wrong" ? "🎭 有同學這樣想，哪裡誤會了呢？" : a.type === "draw" ? "🖌 看看大家的畫" : items.length > 1 ? "💬 看看大家的想法" : "💬 看看這個想法";
     body = `<div class="s-prompt" style="font-size:1.1em">${esc(a.prompt)}</div>
       <div class="muted" style="font-size:.75em;margin-bottom:.4em">${head}</div>
       ${items.length ? `<div class="s-cards">${items.map((it) => `
-        <div class="s-card"><div class="lbl">${it.who ? `🎲 ${esc(it.who)}` : `💭 想法 ${esc(it.label)}`}</div>
+        <div class="s-card ${it.img ? "has-img" : ""}"><div class="lbl">${it.who ? `🎲 ${esc(it.who)}` : `💭 ${a.type === "draw" ? "作品" : "想法"} ${esc(it.label)}`}</div>
+          ${it.img ? `<img class="s-drawing" data-img="${esc(it.img)}" alt="">` : ""}
           ${it.choice != null && a.options ? `<div class="ch">${LETTERS[it.choice]}. ${esc(a.options[it.choice])}</div>` : ""}
           ${it.multi ? `<div class="ch">${it.multi.map((k) => `${LETTERS[k]}. ${esc((a.options || [])[k])}`).join("、") || "（沒有選）"}</div>` : ""}
           ${it.pairs ? (a.left || []).map((l, k) => `<div class="pair">${esc(l)} → <b>${esc(it.pairs[k] || "？")}</b></div>`).join("") : ""}
           ${it.text ? `<div class="txt">${esc(it.text)}</div>` : ""}
         </div>`).join("")}</div>` : `<div class="muted">（老師還沒有挑選答案）</div>`}`;
+  } else if (a.type === "slide" && a.scroll) {
+    // 長卷：把各組的畫依課文順序排在一起
+    body = `${a.prompt ? `<div class="s-prompt" style="font-size:1.1em">${esc(a.prompt)}</div>` : ""}
+      <div class="s-scroll">${a.scroll.map((it, i) => `<div class="s-scroll-item">
+        <div class="s-scroll-img">${it.img ? `<img data-img="${esc(it.img)}" alt="">` : `<span class="muted">（沒有交圖）</span>`}</div>
+        <div class="s-scroll-cap"><b>${i + 1}</b> ${it.text ? esc(it.text) : esc(it.name)}</div></div>`).join("")}</div>`;
+  } else if (a.type === "draw") {
+    // 畫圖題：大螢幕只顯示有哪幾組，不顯示句子（避免別組先看到答案）
+    const stateTag = s.state === "preview" || s.state === "lobby" ? `<span class="tag wait">等一下開始畫</span>` :
+      s.state === "answering" ? `<span class="tag">🖌 各組畫圖中</span>` : `<span class="tag wait">停筆</span>`;
+    body = `<div class="s-prompt">${esc(a.prompt)}</div><div style="font-size:.6em;margin-bottom:.6em">${stateTag}</div>
+      <div class="s-groups">${(a.groups || []).map((g) => `<span>${esc(g.name)}</span>`).join("")}</div>
+      <div class="muted" style="font-size:.7em;margin-top:.8em">每一排的句子只會出現在自己的平板上，不要給別排看到喔 🤫</div>`;
   } else {
     // question
     const revealed = s.state === "revealed";
@@ -91,10 +106,12 @@ export async function renderScreen(root, s) {
       s.state === "preview" || s.state === "lobby" ? `<span class="tag wait">先看題目，等一下開放作答</span>` :
       s.state === "answering" ? `<span class="tag">作答中</span>` :
       s.state === "locked" ? `<span class="tag wait">已停止作答</span>` : `<span class="tag ok">公布答案</span>`;
+    // 選項或配對很多時字小一點，投影幕才放得下
+    const many = (a.options || []).length > 5 || (a.left || []).length > 5;
     const side = `<div class="s-prompt">${esc(a.prompt)}</div><div style="font-size:.6em">${stateTag}</div>${opts}${match}${explain}`;
     body = a.image
-      ? `<div class="s-split"><div class="s-img"><img data-img="${esc(a.image)}" alt=""></div><div class="s-side">${side}</div></div>`
-      : `<div>${side}</div>`;
+      ? `<div class="s-split"><div class="s-img"><img data-img="${esc(a.image)}" alt=""></div><div class="s-side ${many ? "many" : ""}">${side}</div></div>`
+      : `<div class="${many ? "many" : ""}">${side}</div>`;
   }
 
   root.innerHTML = `${top}<div class="screen-body">${body}</div>`;

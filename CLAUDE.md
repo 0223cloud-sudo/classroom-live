@@ -55,6 +55,16 @@
 | `multi` 複選題 | options[]（最多 10 個）, answers[], askReason, reasonLabel, explanation | `multi`（位置陣列） |
 | `match` 配合題 | left[], right[]（同一行是正確配對，多出來的是干擾項）, askReason, reasonLabel, explanation | `match`（每列選的**文字**；學生看到的右欄會打亂） |
 | `text` 簡答題 | prompt, explanation | `text` |
+| `draw` 畫圖題 | prompt, groups[{name, seats, text}], askReason, reasonLabel, explanation | `drawing`（JPEG dataURL）＋`group`＋`text` |
+
+### 畫圖題、猜句子、長卷、倒數計時（2026-12 加）
+
+- **畫圖題**：學生依座號（`groupOfSeat`）只看到自己那一組的句子，在 `js/draw.js` 的畫板上畫，送出 JPEG（約幾十 KB，存在 response 的 `drawing`）。大螢幕只顯示組名、不顯示句子。投影學生的畫時只投影圖、不投影「畫的是哪個字」。
+- 學生的畫要給大螢幕／其他學生看時，老師端複製一份到 `images`（欄位 `session: 課堂代碼`，對照記在 `session.drawRefs`），**結束課堂時一起刪除**。
+- **猜句子**：選擇題加 `drawGroup`（第幾組，從 1 開始），換到這頁時自動把「前面最近的畫圖題」那一組的畫放成題目圖片。每組用哪一張：老師在完整控制台按「⭐ 設為代表」（`session.groupPick`），沒設就用最後交的。編輯器的「產生猜句子題目」會照打亂的順序產生，題目寫「作品 1、2…」，不寫組名（避免照座位順序猜答案）。
+- **長卷**：投影片加 `drawScroll: true`（`scrollText` 顯示句子），換頁時排出前面畫圖題每一組的畫；控制台可「⬇ 下載長卷圖片」。
+- **倒數計時**：`session.timer = { endsAt, secs }`，作答中才有按鈕（1／3／5／10 分）。時間到由老師的裝置自動「停止作答」，所以老師控制台要開著。換頁、改狀態都會清掉計時。
+- 這些功能都沒有改 `firestore.rules`。範例課程：`lessons/yu-song-yuansi.json`（〈與宋元思書〉）。
 
 新增題型時，要一起改：編輯器（`TYPE_NAMES`、`actEditor`、`saveLesson`、新增按鈕）、`stripActivity`（不能把答案給學生）、學生端 `render`/`submit`、老師端（`isCorrect`、座位表顏色、答案列表、長條圖、公布答案）、`projection.js`（題目、統計圖、並排答案）。
 
