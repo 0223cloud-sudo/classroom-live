@@ -2,7 +2,7 @@
 import {
   auth, db, doc, getDoc, setDoc, collection, getDocs, onSnapshot, serverTimestamp,
   onAuthStateChanged, signOut, signInGoogle, signInSeat, resolveImage, esc, $, LETTERS,
-  groupOfSeat, timerHtml,
+  timerHtml, isRandomDraw, drawTaskOf,
 } from "./firebase.js";
 import { createPad } from "./draw.js";
 import { ALLOW_SEAT_LOGIN } from "./config.js";
@@ -145,7 +145,9 @@ async function join(c) {
 
 async function onSession() {
   const s = session;
-  const key = `${s.index}|${s.state}|${JSON.stringify(s.reveal || null)}|${JSON.stringify(s.activity || null)}|${JSON.stringify(s.projection || null)}`;
+  // 抽籤畫圖：只有「我拿到哪一句」改變才要重畫（別人拿到籤不用）
+  const myDeal = s.deals?.[s.index]?.[user.uid] ?? null;
+  const key = `${s.index}|${s.state}|${JSON.stringify(s.reveal || null)}|${JSON.stringify(s.activity || null)}|${JSON.stringify(s.projection || null)}|${myDeal}`;
   if (key === renderKey) return;
   const indexChanged = !renderKey || renderKey.split("|")[0] !== String(s.index);
   renderKey = key;
@@ -208,11 +210,33 @@ function render() {
   }
 
   if (isDraw) {
-    const gi = groupOfSeat(a.groups, profile.seat);
-    const g = gi >= 0 ? a.groups[gi] : null;
-    html += g
-      ? `<div class="draw-task"><div class="small">你是 <b>${esc(g.name)}</b>，你們要畫的句子：</div><div class="draw-text">${esc(g.text)}</div></div>`
-      : `<div class="status-bar wait">老師沒有把 ${profile.seat} 號分到任何一組，請問老師要畫哪一句</div>`;
+    const task = drawTaskOf(a, s, user.uid, profile.seat);
+    if (isRandomDraw(a)) {
+      // 抽籤：還沒畫過、也還沒翻開籤的人，先看到一張籤，點了才翻開
+      if (!task) {
+        html += `<div class="status-bar wait">🎴 老師正在發籤，請稍等…</div>`;
+        card.innerHTML = html + sharedHtml(s);
+        loadImages(card);
+        return;
+      }
+      if (!mine && !lotOpened() && !revealed) {
+        html += `<div class="lot-wrap"><button class="lot" id="btn-lot" ${open ? "" : "disabled"}>
+          <span class="lot-icon">🎴</span><span class="lot-label">${open ? "點我抽籤" : "老師已停止作答"}</span></button>
+          <div class="muted small center">抽到的句子只有你看得到，不要給別人看喔 🤫</div></div>`;
+        card.innerHTML = html + sharedHtml(s);
+        loadImages(card);
+        const lb = $("#btn-lot");
+        if (lb && open) lb.onclick = () => { setLotOpened(); justOpened = true; render(); };
+        return;
+      }
+      html += `<div class="draw-task ${justOpened ? "flip-in" : ""}"><div class="small">你抽到的句子：</div><div class="draw-text">${esc(task.text)}</div>
+        <div class="muted small">照這一句畫出來。圖上不能寫課文的字！</div></div>`;
+      justOpened = false;
+    } else {
+      html += task
+        ? `<div class="draw-task"><div class="small">你是 <b>${esc(task.name)}</b>，你們要畫的句子：</div><div class="draw-text">${esc(task.text)}</div></div>`
+        : `<div class="status-bar wait">老師沒有把 ${profile.seat} 號分到任何一組，請問老師要畫哪一句</div>`;
+    }
     html += `<div id="pad-mount"></div>`;
   }
   if (hasOptions) {
@@ -310,10 +334,22 @@ function render() {
   if (sb) sb.onclick = () => submit(hasOptions, needText);
 }
 
+// 抽籤：記住「這一頁的籤已經翻開了」（重新整理不用再抽一次）
+let justOpened = false;
+const lotKey = () => `lot_${code}_${session.index}_${user.uid}`;
+function lotOpened() { try { return localStorage.getItem(lotKey()) === "1"; } catch (e) { return false; } }
+function setLotOpened() { try { localStorage.setItem(lotKey(), "1"); } catch (e) { /* 忽略 */ } }
+
 // 老師投影到大螢幕的想法或統計，學生平板也同步顯示（只能看）
 function sharedHtml(s) {
   const p = s.projection || {}, a = s.activity || {};
   if (!["locked", "revealed"].includes(s.state)) return "";
+  if (p.mode === "guess" && p.img) {
+    return `<div class="shared"><div class="shared-head">📺 大螢幕：🤔 作品 ${p.no || ""}，這是哪一句？</div>
+      <div class="shared-card"><img class="shared-img" data-img="${esc(p.img)}" alt="">
+        ${p.text ? `<div class="guess-ans">📖 ${esc(p.text)}</div>` : `<div class="muted small">想一想，等老師問你 🙋</div>`}
+        ${p.who ? `<div class="lbl">畫的人：${esc(p.who)}</div>` : ""}</div></div>`;
+  }
   if (p.mode === "answers" && (p.items || []).length) {
     const head = p.kind === "wrong" ? "🎭 有同學這樣想，哪裡誤會了呢？" : "💬 看看大家的想法";
     return `<div class="shared"><div class="shared-head">📺 大螢幕：${head}</div>
@@ -368,7 +404,10 @@ async function submit(hasOptions, needText) {
     choice: hasOptions ? draft.choice : null, text: needText ? draft.text.trim() : "",
     ...(isMatch ? { match: (s.activity.left || []).map((_, i) => draft.match[i] || "") } : {}),
     ...(isMulti ? { multi: [...draft.multi] } : {}),
-    ...(isDraw ? { drawing: pad.toDataURL(), group: groupOfSeat(s.activity.groups, profile.seat) } : {}),
+    ...(isDraw ? (() => {
+      const t = drawTaskOf(s.activity, s, user.uid, profile.seat);
+      return { drawing: pad.toDataURL(), group: t ? t.k : -1, sentence: t ? t.text : "" };
+    })() : {}),
     at: serverTimestamp(),
   };
   const btn = $("#btn-submit"); btn.disabled = true;

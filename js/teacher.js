@@ -3,7 +3,7 @@ import {
   auth, db, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where,
   getDocs, onSnapshot, serverTimestamp, writeBatch, onAuthStateChanged, signOut,
   signInGoogle, isTeacher, uploadImage, resolveImage, esc, $, LETTERS, studentUrl,
-  groupOfSeat, onTick, timerHtml,
+  groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf,
 } from "./firebase.js";
 import { renderScreen, qrSvg } from "./projection.js";
 import { initTextSize } from "./textsize.js";
@@ -94,8 +94,9 @@ async function reloadData() {
 // ---------- 分頁 ----------
 document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
-  ["live", "lessons", "classes"].forEach((t) => $("#tab-" + t).classList.toggle("hidden", t !== b.dataset.tab));
+  ["live", "lessons", "gallery", "classes"].forEach((t) => $("#tab-" + t).classList.toggle("hidden", t !== b.dataset.tab));
   if (b.dataset.tab === "lessons") renderLessonList();
+  if (b.dataset.tab === "gallery") renderGallery();
   if (b.dataset.tab === "classes") renderClasses();
   if (b.dataset.tab === "live" && !live.code) renderLive();
 });
@@ -150,8 +151,90 @@ function stripActivity(a) {
     s.choices = shuffle(a.right || []);
   }
   // 畫圖題：學生平板依座號只顯示自己那一組的句子（大螢幕不顯示句子）
-  if (a.type === "draw") s.groups = (a.groups || []).map((g) => ({ name: g.name || "", seats: g.seats || "", text: g.text || "" }));
+  // 抽籤畫圖：學生平板依 session.deals 顯示自己抽到的那一句
+  if (isRandomDraw(a)) { s.deal = "random"; s.sentences = a.sentences || []; }
+  else if (a.type === "draw") s.groups = (a.groups || []).map((g) => ({ name: g.name || "", seats: g.seats || "", text: g.text || "" }));
   return s;
+}
+
+// =====================================================================
+// 抽籤畫圖：老師的控制台幫每位加入的學生派一句（晚到的也會補派）
+// =====================================================================
+// 派法：每一句被派到的人數盡量一樣多，同樣少的句子裡隨機挑一句
+let dealTimer = null;
+function scheduleDeals() {
+  clearTimeout(dealTimer);
+  dealTimer = setTimeout(() => ensureDeals().catch((e) => toast("發籤失敗：" + (e.code || e.message))), 300);
+}
+async function ensureDeals() {
+  const s = live.session;
+  if (!s || !live.code || s.state === "lobby") return;
+  const a = currentAct(), idx = s.index;
+  const n = (a.sentences || []).length;
+  if (!isRandomDraw(a) || !n) return;
+  const need = live.members.filter((m) => s.deals?.[idx]?.[m.uid] == null);
+  if (!need.length) return;
+  // 用交易：手機和 iPad 同時開著控制台，也不會派給同一位學生兩支不同的籤
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, "sessions", live.code);
+    const snap = await tx.get(ref);
+    if (!snap.exists() || snap.data().index !== idx) return;
+    const cur = { ...(snap.data().deals?.[idx] || {}) };
+    const counts = Array(n).fill(0);
+    Object.values(cur).forEach((k) => { if (k >= 0 && k < n) counts[k]++; });
+    const patch = {};
+    for (const m of shuffle(live.members)) {
+      if (cur[m.uid] != null) continue;
+      const min = Math.min(...counts);
+      const cands = counts.map((c, k) => (c === min ? k : -1)).filter((k) => k >= 0);
+      const k = cands[Math.floor(Math.random() * cands.length)];
+      cur[m.uid] = k; counts[k]++;
+      patch[`deals.${idx}.${m.uid}`] = k;
+    }
+    if (Object.keys(patch).length) tx.update(ref, patch);
+  });
+}
+
+// =====================================================================
+// 猜句子（口頭）：老師隨機抽一張畫，匿名放大投影，再按「公布句子」
+// =====================================================================
+function drawSentenceOf(r) {
+  return r.sentence || drawGroupsOf(currentAct())[drawGroupIndex(r, currentAct())]?.text || "";
+}
+async function guessShow(uid) {
+  const s = live.session;
+  if (!liveInfo(s).closed) return toast("先按「停止作答」，再抽畫來猜");
+  const all = live.responses.filter((r) => r.drawing);
+  if (!all.length) return toast("還沒有人交畫");
+  const seen = s.guessed?.[s.index] || [];
+  let r = uid ? all.find((x) => x.uid === uid) : null;
+  if (!r) {
+    let pool = all.filter((x) => !seen.includes(x.uid) && x.uid !== s.projection?.uid);
+    if (!pool.length) { toast("每一張都看過了，從頭再抽"); pool = all.filter((x) => x.uid !== s.projection?.uid); }
+    if (!pool.length) pool = all;
+    r = pool[Math.floor(Math.random() * pool.length)];
+  }
+  toast("準備投影…");
+  const img = await drawingRef(r);
+  const list = [...new Set([...seen, r.uid])];
+  // 投影只放圖和編號；句子等按「公布句子」才寫上去（學生平板也查不到答案）
+  await updateDoc(doc(db, "sessions", live.code), {
+    projection: { mode: "guess", img, no: list.length, uid: r.uid, text: "", who: "" },
+    [`guessed.${s.index}`]: list,
+    shown: [...(s.shown || []), { page: s.index + 1, items: [{ label: `作品${list.length}`, uid: r.uid }] }].slice(-60),
+  });
+}
+function guessReveal() {
+  const p = live.session.projection || {};
+  const r = live.responses.find((x) => x.uid === p.uid);
+  if (!r) return toast("找不到這張畫");
+  return updateDoc(doc(db, "sessions", live.code), { "projection.text": drawSentenceOf(r) });
+}
+function guessWho() {
+  const p = live.session.projection || {};
+  const r = live.responses.find((x) => x.uid === p.uid);
+  if (!r) return toast("找不到這張畫");
+  return updateDoc(doc(db, "sessions", live.code), { "projection.who": p.who ? "" : `${r.seat} 號 ${r.name}` });
 }
 
 // =====================================================================
@@ -167,10 +250,15 @@ async function responsesOf(pageIdx) {
   const qs = await getDocs(query(collection(db, "sessions", live.code, "responses"), where("index", "==", pageIdx)));
   return qs.docs.map((d) => d.data());
 }
+// 這張畫是第幾句（第幾組）：送出時記在 r.group；舊資料用座號推算
+function drawGroupIndex(r, act) {
+  if (typeof r.group === "number") return r.group;
+  return isRandomDraw(act) ? -1 : groupOfSeat(act?.groups, r.seat);
+}
 // 這一組要用哪一張畫：老師設的「代表」，沒設就用最後交的那張
 function groupDrawing(resps, pageIdx, g) {
-  const groups = live.lesson.activities[pageIdx]?.groups || [];
-  const cands = resps.filter((r) => r.drawing && groupOfSeat(groups, r.seat) === g);
+  const act = live.lesson.activities[pageIdx];
+  const cands = resps.filter((r) => r.drawing && drawGroupIndex(r, act) === g);
   if (!cands.length) return null;
   const pick = live.session.groupPick?.[pageIdx]?.[g];
   return cands.find((r) => r.uid === pick) || [...cands].sort((x, y) => (y.at?.seconds || 0) - (x.at?.seconds || 0))[0];
@@ -202,7 +290,7 @@ async function addDrawContent(i, act) {
   const p = drawPageBefore(i);
   if (p < 0) return toast("前面沒有畫圖題，找不到學生的畫");
   const resps = await responsesOf(p);
-  const groups = live.lesson.activities[p].groups || [];
+  const groups = drawGroupsOf(live.lesson.activities[p]);
   if (isGuess) {
     const g = src.drawGroup - 1, r = groupDrawing(resps, p, g);
     if (!r) return toast(`${groups[g]?.name || `第 ${g + 1} 組`}還沒有交圖`);
@@ -270,8 +358,10 @@ async function renderLive() {
   $("#btn-start").onclick = startSession;
   root.querySelectorAll("[data-resume]").forEach((b) => b.onclick = () => enterSession(b.dataset.resume));
   root.querySelectorAll("[data-end]").forEach((b) => b.onclick = async () => {
-    if (!confirm("結束這堂課並清除作答資料？")) return;
-    await endSession(b.dataset.end); renderLive();
+    if (!confirm("結束這堂課並清除作答資料？（學生的畫會先存進「作品」）")) return;
+    try { await endSession(b.dataset.end); toast("課堂已結束"); }
+    catch (e) { alert(e.message); }
+    renderLive();
   });
 }
 
@@ -332,11 +422,13 @@ async function enterSession(code, presetSession, presetLesson) {
     if (live.respIndex !== live.session.index) subscribeResponses();
     renderLiveBody();
     syncEmbed();
+    scheduleDeals();
   }));
   live.unsubs.push(onSnapshot(collection(db, "sessions", code, "members"), (qs) => {
     live.members = qs.docs.map((d) => d.data());
     renderLiveBody();
     scheduleProjectionStats();
+    scheduleDeals();
   }));
 }
 
@@ -363,7 +455,32 @@ function leaveSession() {
   live.code = null; live.session = null; live.members = []; live.responses = [];
 }
 
+// 學生的畫存進「作品集」（drawings）；同一張畫用固定的編號，重複存也不會變兩張
+async function saveDrawings(code) {
+  const ss = await getDoc(doc(db, "sessions", code));
+  if (!ss.exists()) return 0;
+  const s = ss.data();
+  const qs = await getDocs(collection(db, "sessions", code, "responses"));
+  const rs = qs.docs.map((d) => d.data()).filter((r) => r.drawing);
+  for (let i = 0; i < rs.length; i += 15) {
+    const b = writeBatch(db);
+    rs.slice(i, i + 15).forEach((r) => b.set(doc(db, "drawings", `${code}_${r.index}_${r.uid}`), {
+      data: r.drawing, sentence: r.sentence || "", seat: r.seat || 0, name: r.name || "",
+      page: (r.index || 0) + 1, session: code, className: s.className || "", lessonTitle: s.lessonTitle || "",
+      classDate: s.createdAt || serverTimestamp(), savedAt: serverTimestamp(),
+    }));
+    await b.commit();
+  }
+  return rs.length;
+}
+
 async function endSession(code) {
+  // 先把學生的畫存進作品集；存不成功就不結束，免得畫被刪掉
+  try { await saveDrawings(code); }
+  catch (e) {
+    throw new Error("學生的畫存不進作品集（" + (e.code || e.message) + "），所以這堂課先不結束，畫都還在。"
+      + (e.code === "permission-denied" ? "可能是資料庫規則還沒更新，請先到 Firebase 發布新規則。" : ""));
+  }
   await updateDoc(doc(db, "sessions", code), { active: false });
   // 作答資料不長期保存：結束時一併清除
   for (const sub of ["responses", "members", "images"]) {
@@ -645,7 +762,15 @@ function controlBarHtml(s) {
   if (lobby) main = `<button class="btn ok xl" data-ctl="begin">▶ 開始第一題</button>`;
   else if (isQ && preview) main = `<button class="btn ok xl" data-ctl="open">▶ 開放作答</button>`;
   else if (isQ && s.state === "answering") main = `<button class="btn xl" data-ctl="stop">⏹ 停止作答</button>`;
-  else if (isQ && s.state === "locked") main = `${s.activity?.type === "draw" ? "" : `<button class="btn ok xl" data-ctl="reveal">✅ 公布答案</button>`}
+  else if (isQ && s.state === "locked" && s.activity?.type === "draw") {
+    // 畫圖題停筆後：抽畫來猜 → 公布句子 →（要的話）顯示作者 → 再抽一張
+    const p = s.projection || {}, g = p.mode === "guess";
+    main = `<button class="btn ${g ? "secondary" : "ok"} xl" data-ctl="guess">🎲 ${g ? "再抽一張" : "抽一張畫來猜"}</button>
+      ${g && !p.text ? `<button class="btn ok xl" data-ctl="guessans">📖 公布句子</button>` : ""}
+      ${g && p.text ? `<button class="btn ghost" data-ctl="guesswho">👤 ${p.who ? "隱藏作者" : "顯示作者"}</button>` : ""}
+      <button class="btn ghost" data-ctl="reopen">重新開放作答</button>`;
+  }
+  else if (isQ && s.state === "locked") main = `<button class="btn ok xl" data-ctl="reveal">✅ 公布答案</button>
     <button class="btn ghost" data-ctl="reopen">重新開放作答</button>`;
   else if (isQ && s.state === "revealed") main = `<button class="btn ghost" data-ctl="unreveal">收回答案</button>`;
   const timerRow = isQ && s.state === "answering" ? `<div class="ctl-bar timer-row">
@@ -705,6 +830,13 @@ function bindControls(root, s) {
     else if (c === "wrongideas") pickIdeas("wrong");
     else if (c === "names") { setPref("ideaNamed", ideaNamed() ? "0" : "1"); live.cvKey = null; renderLiveBody(); }
     else if (c === "dlscroll") downloadScroll(s.activity.scroll || []).catch((e) => toast("下載失敗：" + e.message));
+    else if (c === "guess") guessShow().catch((e) => toast("投影失敗：" + (e.code || e.message)));
+    else if (c === "guessans") guessReveal();
+    else if (c === "guesswho") guessWho();
+  });
+  root.querySelectorAll("[data-guess]").forEach((btn) => btn.onclick = (e) => {
+    e.stopPropagation();
+    guessShow(btn.dataset.guess).catch((er) => toast("投影失敗：" + (er.code || er.message)));
   });
   root.querySelectorAll("[data-timer]").forEach((btn) => btn.onclick = () => setTimer(Number(btn.dataset.timer)));
   root.querySelectorAll("[data-proj]").forEach((btn) => btn.onclick = () =>
@@ -763,14 +895,21 @@ function whoHtml(s) {
     const ok = r ? isCorrect(r) : null;
     return ok === true ? ` <span class="tag ok">對</span>` : ok === false ? ` <span class="tag bad">錯</span>` : "";
   };
-  const now = s.projection?.mode === "answers" ? s.projection.items || [] : [];
+  const p = s.projection || {};
+  const now = p.mode === "answers" ? p.items || [] : p.mode === "guess" && p.uid ? [{ label: `作品${p.no}`, uid: p.uid }] : [];
+  const lbl = (l) => (String(l).startsWith("作品") ? esc(l) : `想法 ${esc(l)}`);
+  const sentenceTag = (uid) => {
+    if (p.mode !== "guess") return "";
+    const r = live.responses.find((x) => x.uid === uid);
+    return r && !safe ? `<div class="small muted">畫的句子：${esc(drawSentenceOf(r))}</div>` : "";
+  };
   const log = (s.shown || []).slice().reverse();
   if (!now.length && !log.length) return "";
   return `<div class="card">
-    ${now.length ? `<h3>大螢幕上的想法是誰的 <span class="muted small">（只有你看得到）</span></h3>
-      ${now.map((it) => `<div class="list-item" style="padding:6px 0"><b style="width:4.5em">想法 ${esc(it.label)}</b><span class="grow">${nameOf(it.uid)}${okTag(it.uid)}</span></div>`).join("")}` : ""}
-    ${log.length ? `<details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">這堂課投影過的想法紀錄（${log.length} 次）</summary>
-      ${log.map((g) => `<div class="small" style="padding:4px 0">第 ${g.page} 頁：${g.items.map((it) => `想法 ${esc(it.label)}＝${nameOf(it.uid)}`).join("、")}</div>`).join("")}</details>` : ""}
+    ${now.length ? `<h3>大螢幕上的${p.mode === "guess" ? "畫" : "想法"}是誰的 <span class="muted small">（只有你看得到）</span></h3>
+      ${now.map((it) => `<div class="list-item" style="padding:6px 0"><b style="width:4.5em">${lbl(it.label)}</b><span class="grow">${safe ? "（鏡像安全模式中）" : nameOf(it.uid)}${okTag(it.uid)}${safe ? "" : sentenceTag(it.uid)}</span></div>`).join("")}` : ""}
+    ${log.length ? `<details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">這堂課投影過的紀錄（${log.length} 次）</summary>
+      ${log.map((g) => `<div class="small" style="padding:4px 0">第 ${g.page} 頁：${g.items.map((it) => `${lbl(it.label)}＝${safe ? "？" : nameOf(it.uid)}`).join("、")}</div>`).join("")}</details>` : ""}
   </div>`;
 }
 
@@ -798,6 +937,7 @@ function renderClassView() {
         <span class="muted small">代碼 <b>${esc(s.code)}</b></span>
         <span class="grow"></span>
         <button class="btn ghost sm" id="btn-qr">📱 顯示 QR Code</button>
+        <button class="btn ghost sm" id="btn-embed" title="這台接投影：只顯示大螢幕畫面，用手機或另一台操作">🖥 這台當投影畫面</button>
         <button class="btn ghost sm" id="btn-private">🔐 完整控制台</button>
       </div>
       <div class="class-screen" id="cv-screen"></div>
@@ -810,6 +950,7 @@ function renderClassView() {
     </div>`;
     renderScreen($("#cv-screen"), s);
     $("#btn-qr").onclick = () => showJoinQr(s.code);
+    $("#btn-embed").onclick = openEmbed;
     $("#btn-private").onclick = askPrivateView;
     bindLeaveEnd();
   }
@@ -833,10 +974,11 @@ function renderClassView() {
 function bindLeaveEnd() {
   $("#btn-leave").onclick = () => { leaveSession(); renderLive(); };
   $("#btn-end").onclick = async () => {
-    if (!confirm("結束這堂課？學生的作答資料會一併清除。")) return;
+    if (!confirm("結束這堂課？學生的作答資料會一併清除（學生的畫會先存進「作品」）。")) return;
     const code = live.code;
+    try { await endSession(code); }
+    catch (e) { return alert(e.message); }
     leaveSession();
-    await endSession(code);
     toast("課堂已結束");
     renderLive();
   };
@@ -912,6 +1054,7 @@ function renderPrivateView() {
       <span class="muted">${esc(s.className)}・代碼 <b>${esc(s.code)}</b></span>
       <span class="grow"></span>
       <button class="btn ghost sm" id="btn-qr">📱 QR Code</button>
+      <button class="btn ghost sm" id="btn-embed">🖥 這台當投影畫面</button>
       <button class="btn ghost sm" id="btn-classview">🖥️ 上課畫面</button>
     </div>
     <div class="card" id="pv-controls">${controlBarHtml(s)}</div>
@@ -940,8 +1083,14 @@ function renderPrivateView() {
           ${a.image ? `<img data-img="${esc(a.image)}" alt="" style="margin-top:8px">` : ""}
           ${(a.options || []).length ? `<div class="small" style="margin-top:8px">${a.options.map((o, i) =>
             `<span class="tag ${!safe && isAnswerOpt(i) ? "ok" : ""}" style="margin:2px">${LETTERS[i]}. ${esc(o)}</span>`).join("")}</div>` : ""}
-          ${a.type === "draw" ? `<div class="small" style="margin-top:8px">${(a.groups || []).map((g) =>
+          ${a.type === "draw" && !isRandomDraw(a) ? `<div class="small" style="margin-top:8px">${(a.groups || []).map((g) =>
             `<div>${esc(g.name)}（${esc(g.seats)} 號）${safe ? "" : `：${esc(g.text)}`}</div>`).join("")}</div>` : ""}
+          ${isRandomDraw(a) ? (() => {
+            const deal = s.deals?.[s.index] || {};
+            const cnt = (a.sentences || []).map((_, k) => Object.values(deal).filter((v) => v === k).length);
+            return `<div class="small" style="margin-top:8px"><div class="muted">🎴 已發籤 ${Object.keys(deal).length} 人（每句幾人）</div>
+              ${(a.sentences || []).map((t, k) => `<div>${k + 1}. ${safe ? "（鏡像安全模式中）" : esc(t)} <b>× ${cnt[k]}</b></div>`).join("")}</div>`;
+          })() : ""}
           ${a.type === "match" ? `<div class="small" style="margin-top:8px">${(a.left || []).map((l, i) =>
             `<span class="tag" style="margin:2px">${esc(l)}${safe ? "" : ` → ${esc((act.right || [])[i] || "")}`}</span>`).join("")}</div>` : ""}
         </div>
@@ -983,6 +1132,7 @@ function renderPrivateView() {
   bindControls(root, s);
   $("#btn-qr").onclick = () => showJoinQr(s.code);
   $("#btn-classview").onclick = () => setLiveView("class");
+  $("#btn-embed").onclick = openEmbed;
   $("#btn-screen-link").onclick = () => {
     const url = new URL("tv", location.href).href;
     modal(`<h2>投影電腦</h2><p>在教室電腦打開這個網址，<b>不用登入</b>，畫面會自動跟著你最新開始的課堂：</p>
@@ -997,10 +1147,13 @@ function renderPrivateView() {
 
 // 畫圖題的答案列表：依組別排，每組可以設一張「代表」
 function drawListHtml(s) {
-  const groups = currentAct().groups || [];
+  const act = currentAct(), groups = drawGroupsOf(act);
+  const closed = liveInfo(s).closed;
+  const onScreen = s.projection?.mode === "guess" ? s.projection.uid : null;
+  const seen = s.guessed?.[s.index] || [];
   const resps = live.responses.filter((r) => r.drawing).sort((x, y) => x.seat - y.seat);
-  const secs = groups.map((g, k) => ({ name: g.name, text: g.text, k, rs: resps.filter((r) => groupOfSeat(groups, r.seat) === k) }));
-  const other = resps.filter((r) => groupOfSeat(groups, r.seat) < 0);
+  const secs = groups.map((g, k) => ({ name: g.name, text: g.text, k, rs: resps.filter((r) => drawGroupIndex(r, act) === k) }));
+  const other = resps.filter((r) => { const k = drawGroupIndex(r, act); return k < 0 || k >= groups.length; });
   if (other.length) secs.push({ name: "沒有分組", text: "", k: -1, rs: other });
   return secs.map((sec) => {
     const rep = sec.k >= 0 ? groupDrawing(live.responses, s.index, sec.k) : null;
@@ -1010,8 +1163,10 @@ function drawListHtml(s) {
         const sel = live.selected.indexOf(r.uid), isRep = rep && rep.uid === r.uid;
         return `<div class="ans draw-ans ${sel >= 0 ? "selected" : ""}" data-uid="${r.uid}">
           <img src="${r.drawing}" alt="">
-          <div class="meta">${sel >= 0 ? `<b>作品 ${LETTERS[sel]}</b> ` : ""}${safe ? "" : `${r.seat} 號 ${esc(r.name)}`}${isRep ? ` <span class="tag ok">⭐ 代表</span>` : ""}</div>
+          <div class="meta">${sel >= 0 ? `<b>作品 ${LETTERS[sel]}</b> ` : ""}${safe ? "" : `${r.seat} 號 ${esc(r.name)}`}${isRep ? ` <span class="tag ok">⭐ 代表</span>` : ""}
+            ${onScreen === r.uid ? ` <span class="tag">📺 投影中</span>` : seen.includes(r.uid) ? ` <span class="tag wait">猜過</span>` : ""}</div>
           ${r.text && !safe ? `<div class="txt small">${esc(r.text)}</div>` : ""}
+          ${closed && onScreen !== r.uid ? `<button class="btn secondary sm" data-guess="${r.uid}">📺 投影這張來猜</button>` : ""}
           ${sec.k >= 0 && !isRep ? `<button class="btn ghost sm" data-rep="${sec.k}" data-repuid="${r.uid}">⭐ 設為代表</button>` : ""}
         </div>`;
       }).join("") || `<span class="muted small">還沒有交</span>`}</div></div>`;
@@ -1214,7 +1369,7 @@ function askConflict() {
   });
 }
 
-const TYPE_NAMES = { slide: "投影片（只展示）", choice: "選擇題", multi: "複選題", match: "配合題", text: "簡答題", draw: "畫圖題（分組畫句子）" };
+const TYPE_NAMES = { slide: "投影片（只展示）", choice: "選擇題", multi: "複選題", match: "配合題", text: "簡答題", draw: "畫圖題（畫句子）" };
 
 // 畫圖題的分組：一行一組「組名｜座號｜句子」
 function parseGroups(text) {
@@ -1228,7 +1383,7 @@ const groupsText = (groups) => (groups || []).map((g) => `${g.name}｜${g.seats}
 
 // 在畫圖題後面產生「猜句子」的選擇題：每組一題，順序打亂（不會照座位順序猜出答案）
 function makeGuessPages(drawAct) {
-  const groups = drawAct.groups || [];
+  const groups = drawGroupsOf(drawAct);
   return shuffle(groups.map((g, k) => k)).map((k, n) => ({
     type: "choice", prompt: `🖌 作品 ${n + 1}：這張畫的是課文的哪一句？`,
     options: groups.map((g) => g.text), answer: k, askReason: true,
@@ -1274,7 +1429,7 @@ function renderEditor() {
       : t === "match" ? { type: "match", prompt: "", left: [], right: [], askReason: false, explanation: "" }
       : t === "multi" ? { type: "multi", prompt: "", options: ["", "", "", "", "", ""], answers: [], askReason: false, explanation: "" }
       : t === "text" ? { type: "text", prompt: "", explanation: "" }
-      : t === "draw" ? { type: "draw", prompt: "和同一排的同學討論句子的意思，畫出句子裡的關鍵字。圖上不能寫課文的字！", groups: [], askReason: true, reasonLabel: "你們畫的是句子裡的哪個字？", explanation: "" }
+      : t === "draw" ? { type: "draw", deal: "random", prompt: "依照你抽到的句子畫出來。圖上不能寫課文的字！", sentences: [], groups: [], askReason: false, reasonLabel: "", explanation: "" }
       : { type: "slide", prompt: "" });
     renderEditor();
     window.scrollTo(0, document.body.scrollHeight);
@@ -1291,13 +1446,15 @@ function renderEditor() {
         else if (f === "answer") a.answer = inp.value === "" ? null : Number(inp.value);
         else if (inp.type === "checkbox") a[f] = inp.checked;
         else if (f === "groups") a.groups = parseGroups(inp.value);
+        else if (f === "sentences") a.sentences = inp.value.split("\n");
+        else if (f === "deal") { a.deal = inp.value; if (!a.sentences) a.sentences = []; if (!a.groups) a.groups = []; renderEditor(); }
         else if (f === "drawGroup") a.drawGroup = Number(inp.value) > 0 ? Number(inp.value) : null;
         else if (f === "type") {
           a.type = inp.value;
           if (a.type === "choice" && !a.options) a.options = ["", "", "", ""];
           if (a.type === "match" && !a.left) { a.left = []; a.right = []; }
           if (a.type === "multi") { if (!a.options) a.options = ["", "", "", "", "", ""]; if (!a.answers) a.answers = []; }
-          if (a.type === "draw" && !a.groups) { a.groups = []; a.askReason = true; }
+          if (a.type === "draw" && !a.groups && !a.sentences) { a.deal = "random"; a.sentences = []; a.groups = []; a.askReason = false; }
           renderEditor();
         }
         else a[f] = inp.value;
@@ -1326,11 +1483,12 @@ function renderEditor() {
     };
     const gg = el.querySelector("[data-act=genguess]");
     if (gg) gg.onclick = () => {
-      if (!(a.groups || []).length) return toast("請先填好分組");
-      if (!confirm(`在第 ${i + 1} 頁後面新增 ${a.groups.length} 頁「猜句子」選擇題？`)) return;
-      L.activities.splice(i + 1, 0, ...makeGuessPages(a));
+      const n = drawGroupsOf({ ...a, sentences: (a.sentences || []).map((x) => x.trim()).filter(Boolean) }).length;
+      if (!n) return toast(isRandomDraw(a) ? "請先填好句子" : "請先填好分組");
+      if (!confirm(`在第 ${i + 1} 頁後面新增 ${n} 頁「猜句子」選擇題？`)) return;
+      L.activities.splice(i + 1, 0, ...makeGuessPages({ ...a, sentences: (a.sentences || []).map((x) => x.trim()).filter(Boolean) }));
       renderEditor();
-      toast(`已新增 ${a.groups.length} 頁，記得按「儲存」`);
+      toast(`已新增 ${n} 頁，記得按「儲存」`);
     };
     const rm = el.querySelector("[data-act=rmimg]");
     if (rm) rm.onclick = () => { a.image = ""; renderEditor(); };
@@ -1384,8 +1542,14 @@ function actEditor(a, i) {
       <label class="row" style="margin-bottom:10px"><input type="checkbox" data-f="askReason" ${a.askReason ? "checked" : ""} style="width:22px;height:22px">要學生寫理由</label>
       ${a.askReason ? `<label class="field"><span>理由欄的提示（可留空）</span><input type="text" data-f="reasonLabel" value="${esc(a.reasonLabel || "")}" placeholder="你是怎麼記住的？"></label>` : ""}` : ""}
     ${a.type === "draw" ? `
+      <label class="field"><span>派送方式</span><select data-f="deal">
+        <option value="random" ${isRandomDraw(a) ? "selected" : ""}>🎴 每人抽籤（隨機派句子，每句人數平均）</option>
+        <option value="group" ${isRandomDraw(a) ? "" : "selected"}>依座號分組（每組一句）</option></select></label>
+      ${isRandomDraw(a) ? `
+      <label class="field"><span>籤筒裡的句子（一行一句）</span><textarea data-f="sentences" style="min-height:200px">${esc((a.sentences || []).join("\n"))}</textarea></label>
+      <p class="muted small" style="margin-top:-6px">學生按「抽籤」才翻開自己的句子，只有自己看得到。晚到的學生，系統會補派給人數最少的句子。</p>` : `
       <label class="field"><span>分組（一行一組：組名｜座號｜句子）</span><textarea data-f="groups" style="min-height:160px">${esc(groupsText(a.groups))}</textarea></label>
-      <p class="muted small" style="margin-top:-6px">例：第1排｜1-5｜風煙俱淨，天山共色　（座號可以寫 1-5，或 1,3,5）。每個學生的平板只會看到自己那一組的句子。</p>
+      <p class="muted small" style="margin-top:-6px">例：第1排｜1-5｜風煙俱淨，天山共色　（座號可以寫 1-5，或 1,3,5）。每個學生的平板只會看到自己那一組的句子。</p>`}
       <label class="row" style="margin-bottom:10px"><input type="checkbox" data-f="askReason" ${a.askReason ? "checked" : ""} style="width:22px;height:22px">要學生寫「畫的是哪個字」</label>
       ${a.askReason ? `<label class="field"><span>提示（可留空）</span><input type="text" data-f="reasonLabel" value="${esc(a.reasonLabel || "")}" placeholder="你們畫的是句子裡的哪個字？"></label>` : ""}
       <button class="btn secondary sm" data-act="genguess" style="margin-bottom:12px">＋ 在這一頁後面產生「猜句子」題目（每組一題，順序打亂）</button>` : ""}
@@ -1415,7 +1579,12 @@ async function saveLesson() {
       o.askReason = !!a.askReason;
       o.reasonLabel = a.reasonLabel || "";
     }
-    if (a.type === "draw") {
+    if (a.type === "draw" && isRandomDraw(a)) {
+      o.deal = "random";
+      o.sentences = (a.sentences || []).map((x) => x.trim()).filter(Boolean);
+      o.askReason = !!a.askReason;
+      o.reasonLabel = a.reasonLabel || "";
+    } else if (a.type === "draw") {
       o.groups = (a.groups || []).filter((g) => g.text).map((g) => ({ name: g.name || "", seats: g.seats || "", text: g.text }));
       o.askReason = !!a.askReason;
       o.reasonLabel = a.reasonLabel || "";
@@ -1467,6 +1636,76 @@ async function saveLesson() {
 // =====================================================================
 // 班級
 // =====================================================================
+// =====================================================================
+// 作品集：結束課堂時存下來的學生的畫（只有老師看得到），可以下載、刪除
+// =====================================================================
+async function renderGallery() {
+  const root = $("#tab-gallery");
+  root.innerHTML = `<div class="card center muted">載入作品中…</div>`;
+  let docs;
+  try { docs = (await getDocs(collection(db, "drawings"))).docs.map((d) => ({ id: d.id, ...d.data() })); }
+  catch (e) {
+    root.innerHTML = `<div class="card" style="max-width:820px"><h2>🖼 作品</h2>
+      <p class="status-bar bad">讀不到作品集（${esc(e.code || e.message)}）。${e.code === "permission-denied" ? "可能是資料庫規則還沒更新：請到 Firebase 主控台 → Firestore → 規則，貼上新規則後按「發布」。" : ""}</p></div>`;
+    return;
+  }
+  // 依「哪一堂課」分組，新的在上面
+  const groups = new Map();
+  for (const d of docs) {
+    if (!groups.has(d.session)) groups.set(d.session, []);
+    groups.get(d.session).push(d);
+  }
+  const ms = (t) => (t?.seconds ? t.seconds * 1000 : 0);
+  const list = [...groups.values()].map((items) => ({ items: items.sort((x, y) => x.page - y.page || x.seat - y.seat), first: items[0] }))
+    .sort((x, y) => ms(y.first.classDate) - ms(x.first.classDate));
+  const day = (t) => (ms(t) ? new Date(ms(t)).toLocaleDateString("zh-TW") : "");
+  root.innerHTML = `<div style="max-width:1100px">
+    <div class="card"><h2 style="margin:0 0 6px">🖼 作品</h2>
+      <p class="muted small" style="margin:0">按「結束課堂」時，學生的畫會自動存到這裡，只有老師看得到。點圖可以放大；不要的可以刪除（刪了就救不回來）。目前共 ${docs.length} 張。</p>
+      ${safe ? `<p class="status-bar wait">鏡像安全模式開著：不顯示姓名</p>` : ""}</div>
+    ${list.length ? list.map((g) => `<div class="card">
+      <div class="row" style="margin-bottom:8px">
+        <h3 class="grow" style="margin:0">${esc(day(g.first.classDate))} ${esc(g.first.className)}・${esc(g.first.lessonTitle)} <span class="muted small">（${g.items.length} 張）</span></h3>
+        <button class="btn danger sm" data-delsess="${esc(g.first.session)}">🗑 刪除這堂全部</button>
+      </div>
+      <div class="gallery">${g.items.map((d) => `<div class="gal-item">
+        <img src="${d.data}" alt="" data-zoom>
+        <div class="small"><b>${esc(d.sentence || `第 ${d.page} 頁`)}</b></div>
+        <div class="small muted">${safe ? "" : `${d.seat} 號 ${esc(d.name)}`}</div>
+        <div class="row" style="gap:6px;margin-top:4px">
+          <button class="btn ghost sm" data-dl="${esc(d.id)}">⬇ 下載</button>
+          <button class="btn ghost sm" data-del="${esc(d.id)}">🗑</button></div>
+      </div>`).join("")}</div></div>`).join("") : `<div class="card muted">還沒有作品。上課有畫圖題時，按「結束課堂」就會存到這裡。</div>`}
+  </div>`;
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  root.querySelectorAll("img[data-zoom]").forEach((img) => img.onclick = () => showImage(img.src));
+  root.querySelectorAll("[data-dl]").forEach((b) => b.onclick = () => {
+    const d = byId.get(b.dataset.dl);
+    const a = document.createElement("a");
+    a.href = d.data;
+    a.download = `${day(d.classDate).replace(/\//g, "-")}_${d.className}_${safe ? "" : `${d.seat}號_`}${(d.sentence || "畫").slice(0, 8)}.jpg`.replace(/[\\/:*?"<>|，；]/g, "");
+    a.click();
+  });
+  root.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+    const d = byId.get(b.dataset.del);
+    if (!confirm(`刪除這張畫？（${d.sentence || ""}）\n刪除後就救不回來了。`)) return;
+    try { await deleteDoc(doc(db, "drawings", d.id)); toast("已刪除"); renderGallery(); }
+    catch (e) { toast("刪除失敗：" + (e.code || e.message)); }
+  });
+  root.querySelectorAll("[data-delsess]").forEach((b) => b.onclick = async () => {
+    const items = groups.get(b.dataset.delsess) || [];
+    if (!confirm(`刪除這堂課的全部 ${items.length} 張畫？\n刪除後就救不回來了。想留的請先下載。`)) return;
+    try {
+      for (let i = 0; i < items.length; i += 400) {
+        const bt = writeBatch(db);
+        items.slice(i, i + 400).forEach((d) => bt.delete(doc(db, "drawings", d.id)));
+        await bt.commit();
+      }
+      toast(`已刪除 ${items.length} 張`); renderGallery();
+    } catch (e) { toast("刪除失敗：" + (e.code || e.message)); }
+  });
+}
+
 async function renderClasses() {
   const root = $("#tab-classes");
   const ps = await getDocs(collection(db, "profiles"));

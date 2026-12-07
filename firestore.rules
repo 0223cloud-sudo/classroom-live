@@ -27,6 +27,11 @@ service cloud.firestore {
       allow write: if isTeacher();
     }
 
+    // 作品集：結束課堂時存下來的學生的畫（有姓名，只有老師能讀寫）
+    match /drawings/{id} {
+      allow read, write: if isTeacher();
+    }
+
     match /profiles/{uid} {
       allow read: if isTeacher() || (signedIn() && request.auth.uid == uid);
       allow create, update: if signedIn() && request.auth.uid == uid

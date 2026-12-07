@@ -1,5 +1,5 @@
 // 投影畫面：screen.html 與老師控制台的「切到投影畫面」共用
-import { esc, resolveImage, studentUrl, LETTERS, timerHtml } from "./firebase.js";
+import { esc, resolveImage, studentUrl, LETTERS, timerHtml, isRandomDraw } from "./firebase.js";
 
 export function qrSvg(text) {
   // qrcode-generator（由 <script> 載入成全域變數 qrcode）
@@ -32,6 +32,14 @@ export async function renderScreen(root, s) {
         <div class="s-code">${esc(s.code)}</div>
         <div style="margin-top:.6em">已加入 <b>${p.joined ?? 0}</b> 人</div>
       </div></div>`;
+  } else if (p.mode === "guess") {
+    // 猜句子：老師抽一張畫，匿名放大；按「公布句子」才出現答案
+    body = `<div class="s-guess">
+      <div class="s-guess-head">🤔 作品 ${esc(p.no || "")}：這是哪一句？</div>
+      <div class="s-guess-img">${p.img ? `<img data-img="${esc(p.img)}" alt="">` : ""}</div>
+      ${p.text ? `<div class="s-guess-ans">📖 ${esc(p.text)}</div>` : ""}
+      ${p.who ? `<div class="muted" style="font-size:.7em;text-align:center">畫的人：${esc(p.who)}</div>` : ""}
+    </div>`;
   } else if (p.mode === "blank") {
     body = `<div class="s-blank"><div class="big">${esc(s.lessonTitle)}</div><div>請看老師 👀</div></div>`;
   } else if (p.mode === "chart" && a.type === "match") {
@@ -77,6 +85,18 @@ export async function renderScreen(root, s) {
       <div class="s-scroll">${a.scroll.map((it, i) => `<div class="s-scroll-item">
         <div class="s-scroll-img">${it.img ? `<img data-img="${esc(it.img)}" alt="">` : `<span class="muted">（沒有交圖）</span>`}</div>
         <div class="s-scroll-cap"><b>${i + 1}</b> ${it.text ? esc(it.text) : esc(it.name)}</div></div>`).join("")}</div>`;
+  } else if (isRandomDraw(a)) {
+    // 抽籤畫圖：大螢幕不顯示句子，只說明怎麼玩
+    const stateTag = s.state === "preview" || s.state === "lobby" ? `<span class="tag wait">等一下開始抽籤</span>` :
+      s.state === "answering" ? `<span class="tag">🎴 抽籤・畫圖中</span>` : `<span class="tag wait">停筆</span>`;
+    body = `<div class="s-prompt">${esc(a.prompt)}</div><div style="font-size:.6em;margin-bottom:.6em">${stateTag}</div>
+      <div class="s-lot-rule">
+        <div>🎴 每個人在平板上抽一支籤，抽到課文裡的一句</div>
+        <div>🖌 照著那一句畫出來，<b>圖上不能寫課文的字</b></div>
+        <div>🤫 不要讓別人看到你的句子</div>
+        <div>🤔 等一下老師會抽幾張畫，大家來猜是哪一句！</div>
+      </div>
+      <div class="muted" style="font-size:.7em;margin-top:.8em">籤筒裡共有 ${(a.sentences || []).length} 句</div>`;
   } else if (a.type === "draw") {
     // 畫圖題：大螢幕只顯示有哪幾組，不顯示句子（避免別組先看到答案）
     const stateTag = s.state === "preview" || s.state === "lobby" ? `<span class="tag wait">等一下開始畫</span>` :

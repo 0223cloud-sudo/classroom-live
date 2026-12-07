@@ -6,7 +6,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc,
-  collection, query, where, getDocs, onSnapshot, serverTimestamp, writeBatch,
+  collection, query, where, getDocs, onSnapshot, serverTimestamp, writeBatch, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig, TEACHER_EMAILS } from "./config.js";
 
@@ -16,7 +16,7 @@ export const db = getFirestore(app);
 
 export {
   doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where,
-  getDocs, onSnapshot, serverTimestamp, writeBatch, onAuthStateChanged, signOut,
+  getDocs, onSnapshot, serverTimestamp, writeBatch, runTransaction, onAuthStateChanged, signOut,
 };
 
 export function signInGoogle() {
@@ -98,6 +98,25 @@ export function parseSeats(str) {
 // 這個座號在第幾組（從 0 開始；不在任何一組回傳 -1）
 export function groupOfSeat(groups, seat) {
   return (groups || []).findIndex((g) => parseSeats(g.seats).includes(seat));
+}
+
+// ---- 畫圖題有兩種派法 ----
+// group：依座號分組，每組一句（groups[]）
+// random：每人抽籤，隨機派一句（sentences[]；誰拿到哪一句記在 session.deals[頁碼][uid]）
+export function isRandomDraw(a) { return !!a && a.type === "draw" && a.deal === "random"; }
+// 畫圖題的「每一句」：兩種派法統一成 [{ name, text, seats }]
+export function drawGroupsOf(a) {
+  if (isRandomDraw(a)) return (a.sentences || []).map((t, k) => ({ name: `第 ${k + 1} 句`, text: t, seats: "" }));
+  return (a && a.groups) || [];
+}
+// 某位學生這一頁要畫哪一句：回傳 { k, name, text }；還沒派到回傳 null
+export function drawTaskOf(a, s, uid, seat) {
+  if (isRandomDraw(a)) {
+    const k = s?.deals?.[s.index]?.[uid];
+    return k == null || !(a.sentences || [])[k] ? null : { k, name: `第 ${k + 1} 句`, text: a.sentences[k] };
+  }
+  const k = groupOfSeat(a.groups, seat);
+  return k < 0 ? null : { k, name: a.groups[k].name, text: a.groups[k].text };
 }
 
 // ---- 倒數計時：頁面上所有 [data-ends] 的元素每半秒更新 ----
