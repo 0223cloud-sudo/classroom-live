@@ -36,7 +36,12 @@ export async function renderScreen(root, s) {
     // 猜句子：老師抽一張畫，匿名放大；按「公布句子」才出現答案
     body = `<div class="s-guess">
       <div class="s-guess-head">🤔 作品 ${esc(p.no || "")}：這是哪一句？</div>
-      <div class="s-guess-img">${p.img ? `<img data-img="${esc(p.img)}" alt="">` : ""}</div>
+      <div class="s-guess-img ${p.choices ? "with-opts" : ""}">${p.img ? `<img data-img="${esc(p.img)}" alt="">` : ""}</div>
+      ${p.choices ? `<div class="s-guess-opts">${p.choices.map((c, k) => {
+        const shown = p.text && p.answer != null;
+        const cls = shown ? (k === p.answer ? "right" : "dim") : "";
+        return `<div class="s-guess-opt ${cls}"><b>${LETTERS[k]}</b><span>${esc(c)}</span>${shown ? `<em>${(p.counts || [])[k] || 0} 人</em>` : ""}</div>`;
+      }).join("")}</div>` : ""}
       ${p.text ? `<div class="s-guess-ans">📖 ${esc(p.text)}</div>` : ""}
       ${p.who ? `<div class="muted" style="font-size:.7em;text-align:center">畫的人：${esc(p.who)}</div>` : ""}
     </div>`;

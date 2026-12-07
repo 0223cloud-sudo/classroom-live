@@ -65,6 +65,19 @@ service cloud.firestore {
           && request.resource.data.text.size() <= 2000;
         allow delete: if isTeacher();
       }
+
+      // 猜畫：老師派選項時，學生選一個（老師公布句子前都可以改）
+      match /votes/{uid} {
+        allow read: if isTeacher() || (signedIn() && request.auth.uid == uid);
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.uid == uid
+          && request.resource.data.pick is int
+          && request.resource.data.pick >= 0 && request.resource.data.pick < 10
+          && session(code).projection.mode == 'guess'
+          && session(code).projection.poll == request.resource.data.poll
+          && session(code).projection.text == '';
+        allow delete: if isTeacher();
+      }
     }
   }
 }

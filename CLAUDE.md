@@ -45,7 +45,7 @@
 - `drawings/{課堂代碼_頁碼_uid}`：**作品集**，結束課堂時把學生的畫存進來 `{ data, sentence, seat, name, page, session, className, lessonTitle, classDate, savedAt }`。有姓名，規則只讓老師讀寫（2026-12-07 已在 Firebase 發布）。老師在控制台「作品」分頁下載、刪除。
 - `profiles/{uid}`：學生 `{ classId, className, seat, name, email }`
 - `sessions/{4碼代碼}`：一堂課，含目前頁面 `activity`（**拿掉答案的版本**）、`state`（lobby 等待室 → preview 只上大螢幕 → answering → locked → revealed；投影片頁直接 answering）、`reveal`（公布時才寫入答案）、`projection`（大螢幕顯示什麼）
-- `sessions/{code}/members/{uid}`、`sessions/{code}/responses/{uid}_{頁碼}`：加入的學生與作答。**按「結束課堂」會全部刪除**，作答資料不長期保存。
+- `sessions/{code}/members/{uid}`、`sessions/{code}/responses/{uid}_{頁碼}`、`sessions/{code}/votes/{uid}`（猜畫選項）：加入的學生與作答。**按「結束課堂」會全部刪除**，作答資料不長期保存。
 
 ### 題型（activity.type）
 
@@ -73,6 +73,8 @@
 - **派籤**（`ensureDeals`）：老師的控制台用 Firestore 交易，把句子派給每位加入的學生，記在 `session.deals[頁碼][uid] = 第幾句`；每句人數盡量平均，晚到的補派到人數最少的句子。手機和 iPad 同時開也不會重複派。共同工具在 `firebase.js`：`isRandomDraw`、`drawGroupsOf`、`drawTaskOf`。
 - **學生端**：開放作答後先看到一張籤，按「點我抽籤」才翻開（翻開過記在 localStorage，重新整理不用再抽）。大螢幕不顯示句子。
 - **口頭猜**（停止作答後，畫圖題的控制按鈕）：「🎲 抽一張畫來猜」→ `projection = { mode: "guess", img, no, uid, text: "", who: "" }`，大螢幕和學生平板只顯示畫；「📖 公布句子」才寫入 `text`；「👤 顯示作者」寫入 `who`（預設不顯示）。抽過的記在 `session.guessed[頁碼]`，不重複。完整控制台每張畫有「📺 投影這張來猜」，並顯示大螢幕上那張是誰畫的、哪一句。
+- **點座號投影**（2026-12-08）：畫圖題停止作答後，在**完整控制台**點已交畫的座號＝`guessShow(uid)` 投影那張畫（上課畫面的座號不能點，老師選的，避免鏡像時洩漏作者）。
+- **📝 派選項給大家選**（2026-12-08，老師自己決定要不要派，不派就口頭問）：`guessPoll()` 在 `projection` 加 `choices`（正確句＋其他句隨機 5 句，共 6 個、打亂）和 `poll`（每輪新的 ID）。學生在平板選，存 `sessions/{code}/votes/{uid}` `{ uid, poll, pick, seat }`，公布前都能改（規則擋：要 guess 模式、poll 相同、`projection.text` 還是空的）。大螢幕同時顯示 6 個選項；按「📖 公布句子」時寫入 `projection.answer`、`projection.counts`，大螢幕標出正解和每個選項幾人。畫的人自己也跟大家一樣選（老師沒指定，為了不洩漏作者）。完整控制台顯示每個選項誰選了。`votes` 結束課堂時一起刪除；規則已在 Firebase 發布（2026-12-08）。
 - **🖥 這台當投影畫面**：上課畫面和完整控制台都有這顆按鈕，按了只剩大螢幕畫面（右下角淡淡的「回控制台」可以回來）。iPad 接 HDMI 時用，另外用手機操作。
 - **結束課堂**：先把所有畫存進 `drawings`，**存不進去就不結束**（跳出說明），免得畫被刪掉。
 - Browser pane 測試時，`confirm()` 會自動回答「取消」；測試結束課堂、刪除時，要先在頁面把 `window.confirm` 改成回傳 true。

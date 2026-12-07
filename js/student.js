@@ -162,6 +162,7 @@ async function onSession() {
   }
   render();
   show("v-activity");
+  loadMyVote(s.projection?.poll);
 }
 
 // ---- 作答畫面 ----
@@ -314,9 +315,9 @@ function render() {
     $("#pad-mount").appendChild(pad.el);
   }
 
-  card.querySelectorAll(".opt").forEach((b) => b.onclick = () => {
+  card.querySelectorAll(".opt[data-i]").forEach((b) => b.onclick = () => {
     draft.choice = Number(b.dataset.i);
-    card.querySelectorAll(".opt").forEach((x) => x.classList.toggle("selected", x === b));
+    card.querySelectorAll(".opt[data-i]").forEach((x) => x.classList.toggle("selected", x === b));
   });
   card.querySelectorAll("[data-mi]").forEach((b) => b.onclick = () => {
     const i = Number(b.dataset.mi);
@@ -334,6 +335,30 @@ function render() {
   if (sb) sb.onclick = () => submit(hasOptions, needText);
 }
 
+// 猜畫的選項：我這一輪選了哪一個（存在 sessions/{code}/votes/{uid}）
+let myVote = null;
+async function loadMyVote(poll) {
+  if (!poll || (myVote && myVote.poll === poll)) return;
+  const d = await getDoc(doc(db, "sessions", code, "votes", user.uid)).catch(() => null);
+  if (d && d.exists() && d.data().poll === poll && session?.projection?.poll === poll) { myVote = d.data(); render(); }
+}
+$("#act-card").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-vote]");
+  if (!b || b.disabled) return;
+  const p = session?.projection || {};
+  if (!p.poll || p.text) return;
+  const pick = Number(b.dataset.vote);
+  const old = myVote;
+  myVote = { uid: user.uid, poll: p.poll, pick, seat: profile.seat };
+  render();
+  try {
+    await setDoc(doc(db, "sessions", code, "votes", user.uid), { ...myVote, at: serverTimestamp() });
+  } catch (er) {
+    myVote = old; render();
+    toast("選擇沒有送出（" + (er.code || er.message) + "）");
+  }
+});
+
 // 抽籤：記住「這一頁的籤已經翻開了」（重新整理不用再抽一次）
 let justOpened = false;
 const lotKey = () => `lot_${code}_${session.index}_${user.uid}`;
@@ -345,9 +370,20 @@ function sharedHtml(s) {
   const p = s.projection || {}, a = s.activity || {};
   if (!["locked", "revealed"].includes(s.state)) return "";
   if (p.mode === "guess" && p.img) {
+    // 老師派了選項：在平板上選（公布前都可以改）
+    const pick = myVote && myVote.poll === p.poll ? myVote.pick : null;
+    const shown = !!p.text && p.answer != null;
+    const opts = p.choices ? `<div class="vote-opts">${p.choices.map((c, k) => {
+      let cls = pick === k ? "selected" : "";
+      if (shown) cls = k === p.answer ? "correct" : pick === k ? "wrong" : "";
+      return `<button class="opt ${cls}" data-vote="${k}" ${p.text ? "disabled" : ""}><span class="letter">${LETTERS[k]}</span>${esc(c)}</button>`;
+    }).join("")}</div>
+      ${shown ? (pick === p.answer ? `<div class="status-bar ok">🎉 猜對了！</div>` : pick == null ? "" : `<div class="status-bar bad">猜錯了，正確是 ${LETTERS[p.answer]}</div>`)
+        : pick == null ? `<div class="muted small">選一個你覺得對的句子 👆</div>` : `<div class="status-bar ok">✓ 已選 ${LETTERS[pick]}，老師公布前都可以改</div>`}` : "";
     return `<div class="shared"><div class="shared-head">📺 大螢幕：🤔 作品 ${p.no || ""}，這是哪一句？</div>
       <div class="shared-card"><img class="shared-img" data-img="${esc(p.img)}" alt="">
-        ${p.text ? `<div class="guess-ans">📖 ${esc(p.text)}</div>` : `<div class="muted small">想一想，等老師問你 🙋</div>`}
+        ${opts}
+        ${p.text ? `<div class="guess-ans">📖 ${esc(p.text)}</div>` : p.choices ? "" : `<div class="muted small">想一想，等老師問你 🙋</div>`}
         ${p.who ? `<div class="lbl">畫的人：${esc(p.who)}</div>` : ""}</div></div>`;
   }
   if (p.mode === "answers" && (p.items || []).length) {
