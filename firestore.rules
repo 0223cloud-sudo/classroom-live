@@ -7,7 +7,7 @@ service cloud.firestore {
     function isTeacher() {
       return signedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email in ['0223cloud@gmail.com'];
+        && request.auth.token.email in ['0223cloud@gmail.com', 'hs483441@sljh.hcc.edu.tw'];
     }
     function session(code) {
       return get(/databases/$(database)/documents/sessions/$(code)).data;

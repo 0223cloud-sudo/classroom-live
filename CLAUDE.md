@@ -22,7 +22,7 @@
 - 純前端：HTML ＋ JavaScript 模組，**沒有建置步驟**，不用 npm。Firebase SDK 從 gstatic CDN 載入（10.12.2）。
 - **Firebase**：專案 `cloud-classroom-b46d8`。Google 登入＋匿名登入（「用座號進入」的備用方案），Firestore 位置在 asia-east1。
 - **網站**：GitHub Pages，從 `main` 分支的根目錄發布。**推到 main 就會上線**，約 1 分鐘生效。瀏覽器會暫存舊檔最多 10 分鐘，請老師重新整理（電腦按 Ctrl+F5，iPad 把控制台關掉重開）。
-- 老師帳號：見 `js/config.js` 的 `TEACHER_EMAILS`，以及 `firestore.rules` 的 `isTeacher()`，兩邊要一致。
+- 老師帳號：見 `js/config.js` 的 `TEACHER_EMAILS`，以及 `firestore.rules` 的 `isTeacher()`，兩邊要一致。目前有兩個：個人 Gmail 和學校帳號（2026-12-07 加入；老師同意學校帳號直接寫在公開的程式裡）。兩個帳號權限相同、看到同一份資料。Firebase 主控台只有 Gmail 帳號能進去，瀏覽器同時登入兩個帳號時，主控台網址要用 `/u/1/` 才是 Gmail。
 
 ### 檔案
 
@@ -122,4 +122,4 @@
 
 ## 之後可能做的功能（老師提過或討論過）
 
-討論後再答一次、在圖片上點出線索、隨機派題卡找組員（`feature/random-deal` 分支，2026-11-24，還沒合併）、讓學校帳號也有老師權限（老師 2026-12-07 問過）、課堂遊戲（分組競賽、RPG 闖關）、AI 出題。學生頁的大圖在 Chromebook 上可能要往下捲才看得到選項，老師會看過學生畫面後再決定要不要調整。
+討論後再答一次、在圖片上點出線索、隨機派題卡找組員（`feature/random-deal` 分支，2026-11-24，還沒合併）、課堂遊戲（分組競賽、RPG 闖關）、AI 出題。學生頁的大圖在 Chromebook 上可能要往下捲才看得到選項，老師會看過學生畫面後再決定要不要調整。

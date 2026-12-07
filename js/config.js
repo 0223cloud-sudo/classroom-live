@@ -10,7 +10,7 @@ export const firebaseConfig = {
 };
 
 // 可以進入老師控制台的 Google 帳號（要和 firestore.rules 裡的名單一致）
-export const TEACHER_EMAILS = ["0223cloud@gmail.com"];
+export const TEACHER_EMAILS = ["0223cloud@gmail.com", "hs483441@sljh.hcc.edu.tw"];
 
 // 學校擋 Google 登入時的備用方案：學生可以只填班級座號姓名進入
 export const ALLOW_SEAT_LOGIN = true;
