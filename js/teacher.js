@@ -988,7 +988,7 @@ function bindLeaveEnd() {
 function renderPrivateView() {
   const root = $("#tab-live");
   const s = live.session, act = currentAct();
-  const { a, isQ, lobby, collecting, stateTag } = liveInfo(s);
+  const { a, isQ, lobby, collecting, closed, stateTag } = liveInfo(s);
 
   // 座位表
   const bySeat = new Map(live.members.map((m) => [m.seat, m]));
@@ -1074,7 +1074,7 @@ function renderPrivateView() {
             ${safe ? "" : `<span><i style="border-color:var(--ok);background:var(--ok-soft)"></i>答對</span>
             ${["match", "multi"].includes(a.type) ? `<span><i style="border-color:var(--partial);background:var(--partial-soft)"></i>部分對</span>` : ""}
             <span><i style="border-color:var(--bad);background:var(--bad-soft)"></i>答錯</span>`}` : ""}
-            <span>點一下：選取投影｜長按：看答案｜★ 被抽過</span>
+            <span>${a.type === "draw" && closed ? "點一下：投影他的畫來猜" : "點一下：選取投影"}｜長按：看答案｜★ 被抽過</span>
           </div>
         </div>
         <div class="card mini-q">
@@ -1122,7 +1122,17 @@ function renderPrivateView() {
 
   root.querySelectorAll(".seat[data-seat]").forEach((el) => {
     const seat = Number(el.dataset.seat);
-    pressable(el, () => { const m = bySeat.get(seat); if (m) toggleSelect(m.uid); }, () => detail(seat));
+    pressable(el, () => {
+      const m = bySeat.get(seat);
+      if (!m) return;
+      // 畫圖題停止作答後：點座號＝把這位同學的畫投影出來猜
+      if (live.session?.activity?.type === "draw" && liveInfo(live.session).closed) {
+        const r = live.responses.find((x) => x.uid === m.uid && x.drawing);
+        if (!r) return toast(`${seat} 號還沒交畫`);
+        return guessShow(m.uid).catch((e) => toast("投影失敗：" + e.message));
+      }
+      toggleSelect(m.uid);
+    }, () => detail(seat));
   });
   root.querySelectorAll(".ans[data-uid]").forEach((el) => el.onclick = () => toggleSelect(el.dataset.uid));
   root.querySelectorAll("[data-rep]").forEach((b) => b.onclick = (e) => {
