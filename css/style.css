@@ -186,7 +186,7 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
 .s-card .ch { font-weight: 700; font-size: 1.1em; margin: .2em 0; }
 .s-card .txt { white-space: pre-wrap; font-size: .95em; }
 .s-bars { display: grid; gap: .5em; }
-.s-bar-row { display: grid; grid-template-columns: 5em 1fr 3em; gap: .6em; align-items: center; }
+.s-bar-row { display: grid; grid-template-columns: 5em 1fr 5.2em; gap: .6em; align-items: center; }
 .s-bar { height: 1.3em; border-radius: 8px; background: var(--accent); transition: width .4s; min-width: 4px; }
 .s-bar.ok { background: var(--ok); }
 .s-join { display: flex; gap: 5vw; align-items: center; justify-content: center; }
@@ -346,3 +346,11 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
 .join-banner { border: 2px solid var(--ok, #2e8b57); }
 .update-bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 200; background: #23262b; color: #fff;
   padding: 10px 14px; border-radius: 12px; display: flex; gap: 12px; align-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+
+/* 手機：控制台下方的按鈕排成整齊的兩欄（2026-12-08） */
+@media (max-width: 700px) {
+  .tidy-row, .end-row { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tidy-row > span.muted { grid-column: 1 / -1; }
+  .tidy-row > .btn, .tidy-row > select, .end-row > .btn { width: 100%; margin: 0; }
+}
+.pct { font-weight: 600; opacity: .7; font-size: .8em; margin-left: .15em; }

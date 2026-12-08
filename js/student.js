@@ -457,8 +457,8 @@ function sharedHtml(s) {
     const rows = a.type === "match" ? (a.left || []) : (a.options || []).map((o, i) => `${LETTERS[i]}. ${o}`);
     const max = a.type === "match" ? Math.max(1, p.answered || 0) : Math.max(1, ...p.counts);
     return `<div class="shared"><div class="shared-head">📺 大螢幕：${a.type === "match" ? "每一組答對的人數" : "全班的選擇"}</div>
-      ${rows.map((label, i) => `<div class="bar-row" style="grid-template-columns:minmax(4em,auto) 1fr 2.5em">
-        <span>${esc(label)}</span><div><div class="bar" style="width:${(p.counts[i] || 0) / max * 100}%"></div></div><b>${p.counts[i] || 0}</b></div>`).join("")}</div>`;
+      ${rows.map((label, i) => `<div class="bar-row" style="grid-template-columns:minmax(4em,auto) 1fr 5em">
+        <span>${esc(label)}</span><div><div class="bar" style="width:${(p.counts[i] || 0) / max * 100}%"></div></div><b>${p.counts[i] || 0}${p.answered ? `<small class="pct"> ${Math.round((p.counts[i] || 0) / p.answered * 100)}%</small>` : ""}</b></div>`).join("")}</div>`;
   }
   return "";
 }

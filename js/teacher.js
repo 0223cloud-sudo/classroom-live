@@ -946,7 +946,7 @@ function displayBarHtml(s) {
   const ok = closed && live.responses.length;
   const kind = mode === "answers" ? s.projection?.kind : "";
   const cnt = ideaCount();
-  return `<div class="row">
+  return `<div class="row tidy-row">
     <span class="muted small">大螢幕：</span>
     ${b("question", "📝 題目")}
     ${chartable ? b("chart", "📊 統計", closed, closed ? "" : wait) : ""}
@@ -954,7 +954,7 @@ function displayBarHtml(s) {
     ${b("blank", "⬛ 遮蔽")}
     ${a.scroll ? `<button class="btn secondary sm" data-ctl="dlscroll" title="課堂結束後學生的畫會刪除，想留下來先下載">⬇ 下載長卷圖片</button>` : ""}
   </div>
-  ${isQ ? `<div class="row" style="margin-top:8px">
+  ${isQ ? `<div class="row tidy-row" style="margin-top:8px">
     <span class="muted small">討論：</span>
     <button class="btn secondary sm ${kind === "ideas" ? "on" : ""}" data-ctl="ideas" ${ok ? "" : "disabled"} title="${closed ? "挑幾份答案不一樣的想法並排" : wait}">${a.type === "draw" ? "🖌 看看大家的畫" : "💬 看看大家的想法"}</button>
     ${hasAnswerKey() ? `<button class="btn secondary sm ${kind === "wrong" ? "on" : ""}" data-ctl="wrongideas" ${ok ? "" : "disabled"} title="${closed ? "只抽答錯的，一律匿名" : wait}">🎭 看看答錯的原因</button>` : ""}
@@ -1133,7 +1133,7 @@ function renderClassView() {
       <div class="class-screen" id="cv-screen"></div>
       <div id="cv-strip"></div>
       <div id="cv-controls"></div>
-      <div class="row" style="justify-content:flex-end">
+      <div class="row end-row" style="justify-content:flex-end">
         <button class="btn ghost sm" id="btn-leave">離開（課堂繼續）</button>
         <button class="btn danger sm" id="btn-end">結束課堂</button>
       </div>
@@ -1314,7 +1314,7 @@ function renderPrivateView() {
           <div class="answer-list">${drawListHtml(s)}</div>`
           : `<div class="answer-list">${ansList || `<p class="muted">還沒有人作答</p>`}</div>`}
         </div>` : ""}
-        <div class="row">
+        <div class="row end-row">
           <button class="btn ghost sm" id="btn-leave">離開（課堂繼續）</button>
           <button class="btn danger sm" id="btn-end">結束課堂</button>
         </div>

@@ -68,7 +68,7 @@ export async function renderScreen(root, s) {
       <div class="s-bars">${(a.left || []).map((l, i) => `
         <div class="s-bar-row"><b>${esc(l)}</b>
           <div><div class="s-bar ok" style="width:${(counts[i] || 0) / n * 100}%"></div></div>
-          <b>${counts[i] || 0}</b></div>`).join("")}
+          <b>${counts[i] || 0}<small class="pct">${pct(counts[i], p.answered)}</small></b></div>`).join("")}
       </div>
       <div class="muted" style="margin-top:.6em;font-size:.75em">已作答 ${p.answered ?? 0} 人</div>`;
   } else if (p.mode === "chart") {
@@ -81,7 +81,7 @@ export async function renderScreen(root, s) {
       <div class="s-bars">${(a.options || []).map((o, i) => `
         <div class="s-bar-row"><b>${LETTERS[i]}. ${esc(o)}</b>
           <div><div class="s-bar ${ans === i || ansSet.includes(i) ? "ok" : ""}" style="width:${(counts[i] || 0) / max * 100}%"></div></div>
-          <b>${counts[i] || 0}</b></div>`).join("")}
+          <b>${counts[i] || 0}<small class="pct">${pct(counts[i], p.answered)}</small></b></div>`).join("")}
       </div>
       <div class="muted" style="margin-top:.6em;font-size:.75em">已作答 ${p.answered ?? 0} 人</div>`;
   } else if (p.mode === "answers") {
@@ -156,4 +156,9 @@ export async function renderScreen(root, s) {
   for (const img of root.querySelectorAll("img[data-img]")) {
     resolveImage(img.dataset.img).then((src) => { img.src = src; });
   }
+}
+
+// 人數 → 百分比（已作答人數為分母）
+function pct(n, total) {
+  return total ? ` ${Math.round((n || 0) / total * 100)}%` : "";
 }
