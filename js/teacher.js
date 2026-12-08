@@ -1,6 +1,6 @@
 // 老師控制台
 import {
-  auth, db, doc, getDoc, setDoc, updateDoc as fbUpdateDoc, deleteDoc, addDoc, collection, query, where,
+  auth, db, doc, getDoc, getDocFromServer, setDoc, updateDoc as fbUpdateDoc, deleteDoc, addDoc, collection, query, where,
   getDocs, onSnapshot, serverTimestamp, writeBatch, onAuthStateChanged, signOut,
   signInGoogle, isTeacher, uploadImage, resolveImage, esc, $, LETTERS, studentUrl,
   groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf, watchVersion,
@@ -495,14 +495,24 @@ async function enterSession(code, presetSession, presetLesson) {
   live.roster = [];
   live.selected = [];
   renderLiveBody();
-  live.unsubs.push(onSnapshot(doc(db, "sessions", code), (d) => {
-    if (!d.exists()) return;
-    live.session = d.data();
+  const applySession = (d) => {
+    if (!d.exists() || live.code !== code) return;
+    const data = d.data();
+    if (live.session && live.respIndex === data.index && JSON.stringify(data) === JSON.stringify(live.session)) return;
+    live.session = data;
     if (live.respIndex !== live.session.index) subscribeResponses();
     renderLiveBody();
     syncEmbed();
     scheduleDeals();
-  }));
+  };
+  live.unsubs.push(onSnapshot(doc(db, "sessions", code), applySession));
+  // 備援：iPad 鏡像投影時常常放著沒人碰，即時連線可能變慢或斷掉（手機按了、學生都換了，iPad 還沒換）。
+  // 每 4 秒主動向資料庫問一次目前狀態，最多慢 4 秒。
+  const poll = setInterval(() => {
+    if (document.hidden || live.code !== code) return;
+    getDocFromServer(doc(db, "sessions", code)).then(applySession).catch(() => {});
+  }, 4000);
+  live.unsubs.push(() => clearInterval(poll));
   live.unsubs.push(onSnapshot(collection(db, "sessions", code, "members"), (qs) => {
     live.members = qs.docs.map((d) => d.data());
     renderLiveBody();

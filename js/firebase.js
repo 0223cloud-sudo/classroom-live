@@ -5,7 +5,7 @@ import {
   onAuthStateChanged, signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc,
+  getFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, addDoc,
   collection, query, where, getDocs, onSnapshot, serverTimestamp, writeBatch, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig, TEACHER_EMAILS } from "./config.js";
@@ -15,7 +15,7 @@ export const auth = getAuth(app);
 export const db = getFirestore(app);
 
 export {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where,
+  doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where,
   getDocs, onSnapshot, serverTimestamp, writeBatch, runTransaction, onAuthStateChanged, signOut,
 };
 
