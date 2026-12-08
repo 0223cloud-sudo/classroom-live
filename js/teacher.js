@@ -1668,9 +1668,9 @@ function renderEditor() {
     L.activities.push(t === "choice"
       ? { type: "choice", prompt: "", options: ["", "", "", ""], answer: null, askReason: true, explanation: "" }
       : t === "match" ? { type: "match", prompt: "", left: [], right: [], askReason: false, explanation: "" }
-      : t === "multi" ? { type: "multi", prompt: "", options: ["", "", "", "", "", ""], answers: [], askReason: false, explanation: "" }
+      : t === "multi" ? { type: "multi", prompt: "", options: ["", "", "", "", "", ""], answers: [], askReason: true, explanation: "" }
       : t === "text" ? { type: "text", prompt: "", explanation: "" }
-      : t === "draw" ? { type: "draw", deal: "random", prompt: "依照你抽到的句子畫出來。圖上不能寫課文的字！", sentences: [], groups: [], askReason: false, reasonLabel: "", explanation: "" }
+      : t === "draw" ? { type: "draw", deal: "random", prompt: "依照你抽到的句子畫出來。圖上不能寫課文的字！", sentences: [], groups: [], askReason: true, reasonLabel: "", explanation: "" }
       : { type: "slide", prompt: "" });
     renderEditor();
     window.scrollTo(0, document.body.scrollHeight);
@@ -1695,7 +1695,7 @@ function renderEditor() {
           if (a.type === "choice" && !a.options) a.options = ["", "", "", ""];
           if (a.type === "match" && !a.left) { a.left = []; a.right = []; }
           if (a.type === "multi") { if (!a.options) a.options = ["", "", "", "", "", ""]; if (!a.answers) a.answers = []; }
-          if (a.type === "draw" && !a.groups && !a.sentences) { a.deal = "random"; a.sentences = []; a.groups = []; a.askReason = false; }
+          if (a.type === "draw" && !a.groups && !a.sentences) { a.deal = "random"; a.sentences = []; a.groups = []; a.askReason = true; }
           renderEditor();
         }
         else a[f] = inp.value;
