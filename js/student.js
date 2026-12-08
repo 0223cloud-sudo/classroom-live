@@ -1,6 +1,6 @@
 // 學生端
 import {
-  auth, db, doc, getDoc, setDoc, collection, getDocs, onSnapshot, serverTimestamp,
+  auth, db, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, onSnapshot, serverTimestamp,
   onAuthStateChanged, signOut, signInGoogle, signInSeat, resolveImage, esc, $, LETTERS,
   timerHtml, isRandomDraw, drawTaskOf, watchVersion,
 } from "./firebase.js";
@@ -33,11 +33,19 @@ let newVersion = false;
 const safeToReload = () => !session || session.state !== "answering" || (!!mine && !(pad && pad.changed));
 watchVersion(() => { newVersion = true; if (safeToReload()) location.reload(); return true; });
 // 平板睡著又醒來：馬上重新讀一次課堂，不用等自動重新連線
-document.addEventListener("visibilitychange", async () => {
+// 備援：平板放著沒碰時，即時連線可能變慢或斷掉（老師換頁了，有的平板沒換）。
+// 超過 10 秒沒收到更新，就主動向資料庫問一次；醒來、網路恢復時也馬上問。
+let lastSnap = 0;
+async function recheck() {
   if (document.hidden || !code || !unsubSession) return;
-  const d = await getDoc(doc(db, "sessions", code)).catch(() => null);
-  if (d && d.exists() && d.data().active) { session = d.data(); onSession(); }
-});
+  const d = await getDocFromServer(doc(db, "sessions", code)).catch(() => null);
+  if (!d || !d.exists() || !d.data().active) return;
+  if (JSON.stringify(d.data()) === JSON.stringify(session)) return;
+  session = d.data(); onSession();
+}
+document.addEventListener("visibilitychange", recheck);
+window.addEventListener("online", recheck);
+setInterval(() => { if (Date.now() - lastSnap > 9000) recheck(); }, 10000);
 
 if (ALLOW_SEAT_LOGIN) $("#seat-login").classList.remove("hidden");
 
@@ -143,6 +151,7 @@ async function join(c) {
   if (unsubSession) unsubSession();
   renderKey = "";
   unsubSession = onSnapshot(doc(db, "sessions", c), (d) => {
+    lastSnap = Date.now();
     session = d.data();
     if (!session || !session.active) {
       unsubSession(); unsubSession = null; localStorage.removeItem("lastCode"); code = "";
