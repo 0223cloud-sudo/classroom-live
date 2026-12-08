@@ -338,6 +338,8 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
   .class-screen .s-join .qr { padding: 8px; }
   .class-screen .s-join .qr svg { width: min(56vw, 220px); height: auto; }
   .class-screen .s-code { font-size: 2em; }
+  /* 手機上選項一行一個，句子不會被擠成兩行 */
+  .class-screen .s-split .s-opts, .class-screen .s-opts { grid-template-columns: minmax(0, 1fr); }
 }
 .join-banner { border: 2px solid var(--ok, #2e8b57); }
 .update-bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 200; background: #23262b; color: #fff;
