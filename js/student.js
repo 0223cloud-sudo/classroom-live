@@ -25,6 +25,7 @@ let unsubSession = null;
 let session = null;
 let renderKey = "";
 let mine = null;     // 我這一題已送出的答案
+let drawUnlocked = false; // 畫圖題送出後，學生按了「解除，再修改」
 let draft = { choice: null, text: "" };
 let pad = null;      // 畫圖題的畫板（換頁才重新建立，畫面重畫時接回去）
 
@@ -173,7 +174,7 @@ async function onSession() {
   const indexChanged = !renderKey || renderKey.split("|")[0] !== String(s.index);
   renderKey = key;
   if (indexChanged) {
-    mine = null; draft = { choice: null, text: "", match: [], multi: [] };
+    mine = null; draft = { choice: null, text: "", match: [], multi: [] }; drawUnlocked = false;
     pad = null;
     const r = await getDoc(doc(db, "sessions", code, "responses", `${user.uid}_${s.index}`)).catch(() => null);
     if (r && r.exists()) {
@@ -192,7 +193,9 @@ function render() {
   const card = $("#act-card");
   const open = s.state === "answering";
   // 老師開了「送出後鎖定」：送出之後就不能再改
-  const frozen = !!s.lock && !!mine;
+  // 畫圖題例外（老師 2026-12-08 決定）：送出後先鎖住，學生按「解除，再修改」就能接著畫，直到老師停止作答
+  const drawPage = a.type === "draw";
+  const frozen = drawPage ? !!mine && !drawUnlocked : !!s.lock && !!mine;
   const editable = open && !frozen;
   const revealed = s.state === "revealed";
   const ans = revealed ? s.reveal?.answer : null;
@@ -296,8 +299,15 @@ function render() {
       <textarea id="ans-text" ${editable ? "" : "disabled"} placeholder="寫下你的想法…">${esc(draft.text)}</textarea></label>`;
   }
 
-  if (open && frozen) {
+  if (open && frozen && drawPage) {
+    html += `<div class="status-bar ok">✓ 已送出！老師停止作答前，還可以修改</div>
+      <button class="btn secondary big" id="btn-unlock" style="margin-top:8px">✏️ 解除，再修改</button>`;
+  } else if (open && frozen) {
     html += `<div class="status-bar ok">✓ 已送出！答案已鎖定，等老師停止作答</div>`;
+  } else if (open && drawPage) {
+    html += `<button class="btn big" id="btn-submit">${mine ? "更新我的畫" : "送出"}</button>`;
+    html += mine ? `<div class="muted small center" style="margin-top:6px">改好了記得再按「更新我的畫」，沒按的話老師看到的還是上一次送出的</div>`
+         : `<div class="muted small center" style="margin-top:6px">送出後，老師停止作答前都可以按「解除」再修改</div>`;
   } else if (open) {
     html += `<button class="btn big" id="btn-submit">${mine ? "更新答案" : "送出"}</button>`;
     html += s.lock ? `<div class="muted small center" style="margin-top:6px">送出後就不能修改，請想清楚再送出</div>`
@@ -354,6 +364,8 @@ function render() {
   if (ta) ta.oninput = () => { draft.text = ta.value; };
   const sb = $("#btn-submit");
   if (sb) sb.onclick = () => submit(hasOptions, needText);
+  const ub = $("#btn-unlock");
+  if (ub) ub.onclick = () => { drawUnlocked = true; render(); toast("可以接著畫了，改好再按「更新我的畫」"); };
 }
 
 // 猜畫的選項：我這一輪選了哪一個（存在 sessions/{code}/votes/{uid}）
@@ -444,7 +456,7 @@ async function submit(hasOptions, needText) {
   if (isDraw && (!pad || pad.isEmpty())) return toast("還沒有畫喔");
   if (needText && !draft.text.trim()) return toast(s.activity.type === "text" ? "請寫下你的答案" : isDraw ? "請寫下你們畫的是哪個字" : "請寫下你的判斷理由");
   // 送出後會鎖定：先按一次變成確認，再按一次才真的送出（不用跳出視窗）
-  if (s.lock && !confirmArmed) {
+  if (s.lock && !isDraw && !confirmArmed) {
     confirmArmed = true;
     const b = $("#btn-submit");
     b.textContent = "確定送出？再按一次（送出後不能改）";
@@ -471,7 +483,8 @@ async function submit(hasOptions, needText) {
   try {
     await setDoc(doc(db, "sessions", code, "responses", `${user.uid}_${s.index}`), data);
     mine = data;
-    toast("已送出 ✓");
+    if (isDraw) { drawUnlocked = false; if (pad) pad.changed = false; }
+    toast(isDraw && data.drawing ? "已送出 ✓（老師停止作答前還可以修改）" : "已送出 ✓");
     render();
   } catch (e) {
     btn.disabled = false;
