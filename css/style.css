@@ -306,6 +306,7 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
 .lot-label { background: rgba(0,0,0,.25); padding: 6px 18px; border-radius: 999px; }
 .flip-in { animation: flipIn .6s ease-out; }
 @keyframes flipIn { from { transform: rotateY(90deg) scale(.9); opacity: 0; } to { transform: none; opacity: 1; } }
+.guess-hint { font-size: 1.1rem; font-weight: 700; color: #8a5a00; background: #fff4d6; border-radius: 10px; padding: 4px 10px; margin-top: 6px; }
 .guess-ans { font-size: 1.3rem; font-weight: 800; color: var(--ok); margin-top: 6px; }
 .s-lot-rule { display: grid; gap: .35em; font-size: .85em; background: #fff; border-radius: 16px; padding: .6em 1em; box-shadow: var(--shadow); }
 .s-guess { display: flex; flex-direction: column; gap: .3em; height: 100%; }
@@ -323,6 +324,7 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
 .s-guess-opt.dim { opacity: .55; }
 .class-screen .s-guess-img.with-opts img { height: 26vh; }
 .vote-opts { display: grid; gap: 8px; margin-top: 8px; }
+.s-guess-hint {text-align: center; font-size: 1em; font-weight: 700; color: #8a5a00; background: #fff4d6; border-radius: 14px; padding: .2em .6em; }
 .s-guess-ans {text-align: center; font-size: 1.15em; font-weight: 800; color: var(--ok); background: var(--ok-soft); border-radius: 14px; padding: .2em .6em; }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .gal-item { border: 1px solid var(--line); border-radius: 10px; padding: 6px; background: #fff; }

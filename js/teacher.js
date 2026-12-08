@@ -284,6 +284,15 @@ function guessReveal() {
   }
   return updateDoc(doc(db, "sessions", live.code), upd);
 }
+// 提示：學生畫完寫的那一句（例如畫的是哪個字）。老師按了才放上大螢幕，學生平板事先查不到
+function guessHint() {
+  const p = live.session.projection || {};
+  if (p.hint) return updateDoc(doc(db, "sessions", live.code), { "projection.hint": "" });
+  const r = live.responses.find((x) => x.uid === p.uid);
+  if (!r) return toast("找不到這張畫");
+  if (!r.text?.trim()) return toast("這張畫沒有寫提示（畫圖頁要勾「要學生寫提示」）");
+  return updateDoc(doc(db, "sessions", live.code), { "projection.hint": r.text.trim() });
+}
 function guessWho() {
   const p = live.session.projection || {};
   const r = live.responses.find((x) => x.uid === p.uid);
@@ -889,6 +898,7 @@ function controlBarHtml(s) {
     main = `<button class="btn ${g ? "secondary" : "ok"} xl" data-ctl="guess">🎲 ${g ? "再抽一張" : "抽一張畫來猜"}</button>
       ${g && !p.text && !p.choices ? `<button class="btn secondary" data-ctl="guesspoll" title="不派也可以，直接口頭問">📝 派選項給大家選</button>` : ""}
       ${g && !p.text && p.choices ? `<span class="tag">📝 已選 ${pollVotes(p).length} / ${live.members.length} 人</span>` : ""}
+      ${g && !p.text ? `<button class="btn ${p.hint ? "ghost" : "secondary"}" data-ctl="guesshint" title="很多人猜對就不用給">💡 ${p.hint ? "收起提示" : "給提示"}</button>` : ""}
       ${g && !p.text ? `<button class="btn ok xl" data-ctl="guessans">📖 公布句子</button>` : ""}
       ${g && p.text ? `<button class="btn ghost" data-ctl="guesswho">👤 ${p.who ? "隱藏作者" : "顯示作者"}</button>` : ""}
       <button class="btn ghost" data-ctl="reopen">重新開放作答</button>`;
@@ -957,6 +967,7 @@ function bindControls(root, s) {
     else if (c === "guesspoll") guessPoll()?.catch?.((e) => toast("派選項失敗：" + (e.code || e.message)));
     else if (c === "guessans") guessReveal();
     else if (c === "guesswho") guessWho();
+    else if (c === "guesshint") guessHint()?.catch?.((e) => toast("提示失敗：" + (e.code || e.message)));
   });
   root.querySelectorAll("[data-guess]").forEach((btn) => btn.onclick = (e) => {
     e.stopPropagation();
@@ -1731,8 +1742,8 @@ function actEditor(a, i) {
       <p class="muted small" style="margin-top:-6px">學生按「抽籤」才翻開自己的句子，只有自己看得到。晚到的學生，系統會補派給人數最少的句子。</p>` : `
       <label class="field"><span>分組（一行一組：組名｜座號｜句子）</span><textarea data-f="groups" style="min-height:160px">${esc(groupsText(a.groups))}</textarea></label>
       <p class="muted small" style="margin-top:-6px">例：第1排｜1-5｜風煙俱淨，天山共色　（座號可以寫 1-5，或 1,3,5）。每個學生的平板只會看到自己那一組的句子。</p>`}
-      <label class="row" style="margin-bottom:10px"><input type="checkbox" data-f="askReason" ${a.askReason ? "checked" : ""} style="width:22px;height:22px">要學生寫「畫的是哪個字」</label>
-      ${a.askReason ? `<label class="field"><span>提示（可留空）</span><input type="text" data-f="reasonLabel" value="${esc(a.reasonLabel || "")}" placeholder="你們畫的是句子裡的哪個字？"></label>` : ""}
+      <label class="row" style="margin-bottom:10px"><input type="checkbox" data-f="askReason" ${a.askReason ? "checked" : ""} style="width:22px;height:22px">要學生寫提示（例如畫的是哪個字；猜畫時老師按「💡 給提示」才投影）</label>
+      ${a.askReason ? `<label class="field"><span>提示欄的說明（可留空）</span><input type="text" data-f="reasonLabel" value="${esc(a.reasonLabel || "")}" placeholder="給猜的同學一點提示（例如你畫的是哪個字）"></label>` : ""}
       <button class="btn secondary sm" data-act="genguess" style="margin-bottom:12px">＋ 在這一頁後面產生「猜句子」題目（每組一題，順序打亂）</button>` : ""}
     ${a.type === "choice" ? `<label class="field"><span>🖌 題目圖片改用學生的畫：前面畫圖題的第幾組（例如 3＝第三組；不用就空白）</span>
       <input type="number" min="1" data-f="drawGroup" value="${a.drawGroup || ""}" style="max-width:8em"></label>` : ""}

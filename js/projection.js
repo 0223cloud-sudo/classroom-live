@@ -54,6 +54,7 @@ export async function renderScreen(root, s) {
         const cls = shown ? (k === p.answer ? "right" : "dim") : "";
         return `<div class="s-guess-opt ${cls}"><b>${LETTERS[k]}</b><span>${esc(c)}</span>${shown ? `<em>${(p.counts || [])[k] || 0} 人</em>` : ""}</div>`;
       }).join("")}</div>` : ""}
+      ${p.hint && !p.text ? `<div class="s-guess-hint">💡 提示：${esc(p.hint)}</div>` : ""}
       ${p.text ? `<div class="s-guess-ans">📖 ${esc(p.text)}</div>` : ""}
       ${p.who ? `<div class="muted" style="font-size:.7em;text-align:center">畫的人：${esc(p.who)}</div>` : ""}
     </div>`;

@@ -294,7 +294,7 @@ function render() {
     }).join("")}</div>`;
   }
   if (needText) {
-    const label = a.type === "text" ? "你的答案" : (a.reasonLabel || (isDraw ? "你們畫的是句子裡的哪個字？" : "你是怎麼判斷的？"));
+    const label = a.type === "text" ? "你的答案" : (a.reasonLabel || (isDraw ? "給猜的同學一點提示（例如你畫的是哪個字）" : "你是怎麼判斷的？"));
     html += `<label class="field"><span>${esc(label)}</span>
       <textarea id="ans-text" ${editable ? "" : "disabled"} placeholder="寫下你的想法…">${esc(draft.text)}</textarea></label>`;
   }
@@ -416,6 +416,7 @@ function sharedHtml(s) {
     return `<div class="shared"><div class="shared-head">📺 大螢幕：🤔 作品 ${p.no || ""}，這是哪一句？</div>
       <div class="shared-card"><img class="shared-img" data-img="${esc(p.img)}" alt="">
         ${opts}
+        ${p.hint && !p.text ? `<div class="guess-hint">💡 提示：${esc(p.hint)}</div>` : ""}
         ${p.text ? `<div class="guess-ans">📖 ${esc(p.text)}</div>` : p.choices ? "" : `<div class="muted small">想一想，等老師問你 🙋</div>`}
         ${p.who ? `<div class="lbl">畫的人：${esc(p.who)}</div>` : ""}</div></div>`;
   }
@@ -454,7 +455,7 @@ async function submit(hasOptions, needText) {
   if (isMatch && (s.activity.left || []).some((_, i) => !draft.match[i])) return toast("每一個都要配對喔");
   const isDraw = s.activity.type === "draw";
   if (isDraw && (!pad || pad.isEmpty())) return toast("還沒有畫喔");
-  if (needText && !draft.text.trim()) return toast(s.activity.type === "text" ? "請寫下你的答案" : isDraw ? "請寫下你們畫的是哪個字" : "請寫下你的判斷理由");
+  if (needText && !draft.text.trim()) return toast(s.activity.type === "text" ? "請寫下你的答案" : isDraw ? "請寫一點提示（例如你畫的是哪個字）" : "請寫下你的判斷理由");
   // 送出後會鎖定：先按一次變成確認，再按一次才真的送出（不用跳出視窗）
   if (s.lock && !isDraw && !confirmArmed) {
     confirmArmed = true;
