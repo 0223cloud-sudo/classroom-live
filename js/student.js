@@ -197,6 +197,9 @@ async function onSession() {
   lastShown = shownKey;
 }
 
+// 配對題：答案的數量夠（每一格配一個不同的答案）就不能重複選
+const matchOneToOne = (a) => (a.choices || []).length >= (a.left || []).length;
+
 // ---- 作答畫面 ----
 function render() {
   const s = session, a = s.activity || {};
@@ -299,7 +302,8 @@ function render() {
       const st = revealed && pairs[i] ? (pick === pairs[i] ? "ok" : "bad") : "";
       return `<div class="match-row ${st}"><span class="l">${esc(l)}</span>
         <select data-m="${i}" ${editable ? "" : "disabled"}><option value="">請選擇…</option>
-          ${(a.choices || []).map((c) => `<option ${c === pick ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+          ${(a.choices || []).map((c) => { const used = matchOneToOne(a) && c !== pick && draft.match.some((x, j) => j !== i && x === c);
+            return `<option value="${esc(c)}" ${c === pick ? "selected" : ""} ${used ? "disabled" : ""}>${esc(c)}${used ? "（已選）" : ""}</option>`; }).join("")}</select>
         ${st === "bad" ? `<span class="fix">正確：${esc(pairs[i])}</span>` : ""}</div>`;
     }).join("")}</div>`;
   }
@@ -369,6 +373,15 @@ function render() {
   });
   card.querySelectorAll("select[data-m]").forEach((sel) => sel.onchange = () => {
     draft.match[Number(sel.dataset.m)] = sel.value;
+    // 一對一配對：選過的答案在其他格變灰色「（已選）」，不能重複選
+    if (matchOneToOne(a)) card.querySelectorAll("select[data-m]").forEach((o) => {
+      const j = Number(o.dataset.m);
+      [...o.options].forEach((op) => {
+        if (!op.value) return;
+        const used = op.value !== draft.match[j] && draft.match.some((x, k) => k !== j && x === op.value);
+        op.disabled = used; op.textContent = op.value + (used ? "（已選）" : "");
+      });
+    });
   });
   const ta = $("#ans-text");
   if (ta) ta.oninput = () => { draft.text = ta.value; };
@@ -462,6 +475,7 @@ async function submit(hasOptions, needText) {
   const isMulti = s.activity.type === "multi";
   if (isMulti && !draft.multi.length) return toast("請至少選一個");
   if (isMatch && (s.activity.left || []).some((_, i) => !draft.match[i])) return toast("每一個都要配對喔");
+  if (isMatch && matchOneToOne(s.activity) && new Set(draft.match.filter(Boolean)).size < draft.match.filter(Boolean).length) return toast("有答案選了兩次，每個答案只能用一次喔");
   const isDraw = s.activity.type === "draw";
   if (isDraw && (!pad || pad.isEmpty())) return toast("還沒有畫喔");
   if (needText && !draft.text.trim()) return toast(s.activity.type === "text" ? "請寫下你的答案" : isDraw ? "請寫一點提示（例如你畫的是哪個字）" : "請寫下你的判斷理由");
