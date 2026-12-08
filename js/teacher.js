@@ -3,7 +3,7 @@ import {
   auth, db, doc, getDoc, getDocFromServer, setDoc, updateDoc as fbUpdateDoc, deleteDoc, addDoc, collection, query, where,
   getDocs, onSnapshot, serverTimestamp, writeBatch, onAuthStateChanged, signOut,
   signInGoogle, isTeacher, uploadImage, resolveImage, esc, $, LETTERS, studentUrl,
-  groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf, watchVersion,
+  groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf, watchVersion, keepAwake,
 } from "./firebase.js";
 import { renderScreen, qrSvg } from "./projection.js";
 import { initTextSize } from "./textsize.js";
@@ -483,6 +483,7 @@ async function startSession() {
 async function enterSession(code, presetSession, presetLesson) {
   leaveSession();
   stopLiveList();
+  keepAwake(true);
   $("#tab-live").innerHTML = `<div class="card center muted">進入課堂中…</div>`;
   let session = presetSession;
   if (!session) {
@@ -560,6 +561,7 @@ function subscribeResponses() {
 }
 
 function leaveSession() {
+  keepAwake(false);
   live.unsubs.forEach((u) => u());
   live.unsubs = [];
   if (live.unsubResp) live.unsubResp();

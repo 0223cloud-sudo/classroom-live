@@ -2,7 +2,7 @@
 import {
   auth, db, doc, getDoc, getDocFromServer, setDoc, collection, getDocs, onSnapshot, serverTimestamp,
   onAuthStateChanged, signOut, signInGoogle, signInSeat, resolveImage, esc, $, LETTERS,
-  timerHtml, isRandomDraw, drawTaskOf, watchVersion,
+  timerHtml, isRandomDraw, drawTaskOf, watchVersion, keepAwake,
 } from "./firebase.js";
 import { createPad } from "./draw.js";
 import { ALLOW_SEAT_LOGIN } from "./config.js";
@@ -153,6 +153,7 @@ async function join(c) {
   });
   if (unsubSession) unsubSession();
   renderKey = "";
+  keepAwake(true);
   unsubSession = onSnapshot(doc(db, "sessions", c), (d) => {
     lastSnap = Date.now();
     session = d.data();
@@ -183,6 +184,8 @@ async function onSession() {
       mine = r.data();
       draft = { choice: mine.choice ?? null, text: mine.text || "", match: mine.match || [], multi: mine.multi || [] };
     }
+    // 有還沒送出的畫（例如解除後改到一半重新整理）：直接接著改
+    if (s.activity?.type === "draw" && s.state === "answering" && mine && readDraft(s.index)) drawUnlocked = true;
   }
   render();
   show("v-activity");
@@ -196,6 +199,20 @@ async function onSession() {
   if (shownKey && shownKey !== lastShown && !indexChanged) document.querySelector(".shared")?.scrollIntoView({ behavior: "smooth", block: "center" });
   lastShown = shownKey;
 }
+
+// 畫圖自動暫存在這台平板（重新整理、平板當掉、更新版本時畫不會不見；送出後刪掉）
+const draftKey = (index) => `drawDraft:${code}:${index}:${user?.uid || ""}`;
+function saveDraft(k, p) {
+  if (!p || !p.changed) return;
+  const url = p.snapshot();
+  try {
+    // 只留這一堂課的暫存，舊的清掉，避免占滿平板空間
+    Object.keys(localStorage).filter((x) => x.startsWith("drawDraft:") && !x.startsWith(`drawDraft:${code}:`)).forEach((x) => localStorage.removeItem(x));
+    localStorage.setItem(k, url);
+  } catch (e) { /* 空間不夠就算了 */ }
+}
+function readDraft(index) { try { return localStorage.getItem(draftKey(index)); } catch (e) { return null; } }
+function clearDraft(index) { try { localStorage.removeItem(draftKey(index)); } catch (e) { /* 忽略 */ } }
 
 // 配對題：答案的數量夠（每一格配一個不同的答案）就不能重複選
 const matchOneToOne = (a) => (a.choices || []).length >= (a.left || []).length;
@@ -354,7 +371,15 @@ function render() {
   if (isDraw) {
     if (!pad) {
       pad = createPad();
-      if (mine?.drawing) pad.setBackground(mine.drawing);
+      // 還沒送出的畫（自動暫存在這台平板）優先接回來；沒有才用已送出的畫當底圖
+      const dk = draftKey(s.index), saved = open ? readDraft(s.index) : null;
+      if (saved) pad.setBackground(saved).then(() => { pad.changed = true; });
+      else if (mine?.drawing) pad.setBackground(mine.drawing);
+      let saveTimer = null;
+      pad.onChange = () => {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => saveDraft(dk, pad), 1200);
+      };
     }
     pad.setEnabled(editable);
     $("#pad-mount").appendChild(pad.el);
@@ -504,13 +529,17 @@ async function submit(hasOptions, needText) {
     at: serverTimestamp(),
   };
   const btn = $("#btn-submit"); btn.disabled = true;
+  // 網路慢：資料會一直排隊等網路，先告訴學生不要關掉
+  const slow = setTimeout(() => toast("網路比較慢，正在送出…請不要關掉這一頁"), 5000);
   try {
     await setDoc(doc(db, "sessions", code, "responses", `${user.uid}_${s.index}`), data);
+    clearTimeout(slow);
     mine = data;
-    if (isDraw) { drawUnlocked = false; if (pad) pad.changed = false; }
+    if (isDraw) { drawUnlocked = false; if (pad) pad.changed = false; clearDraft(s.index); }
     toast(isDraw && data.drawing ? "已送出 ✓（老師停止作答前還可以修改）" : "已送出 ✓");
     render();
   } catch (e) {
+    clearTimeout(slow);
     btn.disabled = false;
     toast("送出失敗，可能老師已停止作答");
   }

@@ -21,11 +21,14 @@ export function createPad() {
     </div>
     <canvas width="${PAD_W}" height="${PAD_H}"></canvas>`;
   const canvas = el.querySelector("canvas");
-  const ctx = canvas.getContext("2d");
+  // desynchronized：支援的瀏覽器（Chrome、Android）筆跡延遲更低；iPad 不支援會自動忽略
+  const ctx = canvas.getContext("2d", { desynchronized: true }) || canvas.getContext("2d");
   const pad = {
     el, strokes: [], bg: null, enabled: true, changed: false,
     color: COLORS[0], size: SIZES[1].w, eraser: false,
+    onChange: null, // 每畫完一筆／復原／清除後呼叫（學生端用來自動暫存）
   };
+  const changed = () => { pad.changed = true; if (pad.onChange) pad.onChange(); };
   let cur = null, clearArmed = false, penDown = false, lastPen = 0;
 
   function style(s) {
@@ -108,7 +111,7 @@ export function createPad() {
   });
   const end = (e) => {
     if (e.pointerType === "pen") { penDown = false; lastPen = Date.now(); }
-    if (cur && e.pointerId === cur.id) { finish(cur); delete cur.id; delete cur.touch; delete cur.pen; cur = null; }
+    if (cur && e.pointerId === cur.id) { finish(cur); delete cur.id; delete cur.touch; delete cur.pen; cur = null; changed(); }
   };
   canvas.addEventListener("lostpointercapture", end);
   canvas.addEventListener("pointerup", end);
@@ -131,7 +134,7 @@ export function createPad() {
   };
   el.querySelector("[data-tool=undo]").onclick = () => {
     if (!pad.enabled) return;
-    pad.strokes.pop(); pad.changed = true; redraw();
+    pad.strokes.pop(); redraw(); changed();
   };
   el.querySelector("[data-tool=clear]").onclick = (e) => {
     if (!pad.enabled) return;
@@ -143,7 +146,7 @@ export function createPad() {
       return;
     }
     clearArmed = false; b.textContent = "🗑 全部清除";
-    pad.strokes = []; pad.bg = null; pad.changed = true; redraw();
+    pad.strokes = []; pad.bg = null; redraw(); changed();
   };
 
   pad.isEmpty = () => !pad.bg && !pad.strokes.some((s) => !s.erase);
@@ -163,6 +166,8 @@ export function createPad() {
     while (url.length > 700_000 && q > 0.3) { q -= 0.15; url = canvas.toDataURL("image/jpeg", q); }
     return url;
   };
+  // 自動暫存用：直接拿目前畫布（不重畫，避免畫到一半閃一下）
+  pad.snapshot = () => canvas.toDataURL("image/jpeg", 0.6);
   redraw();
   return pad;
 }

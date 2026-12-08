@@ -39,7 +39,7 @@
   </div>
   <script type="module">
     import { auth, db, doc, getDoc, getDocFromServer, collection, query, where, onSnapshot, onAuthStateChanged,
-      signInGoogle, signInSeat, isTeacher, signOut, $, watchVersion } from "./js/firebase.js";
+      signInGoogle, signInSeat, isTeacher, signOut, $, watchVersion, keepAwake } from "./js/firebase.js";
     // 有新版本就直接重新整理（投影畫面沒有要保存的東西）
     watchVersion(() => { location.reload(); return true; });
     import { renderScreen } from "./js/projection.js";
@@ -60,6 +60,7 @@
       $("#login").classList.add("hidden");
       // 先找出要跟的課堂，再直接盯著那一堂（和學生平板一樣快）
       let cur = null, unsubDoc = null;
+      keepAwake(true);
       const follow = (c) => {
         if (c === cur) return;
         cur = c;

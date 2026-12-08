@@ -154,3 +154,20 @@ setInterval(() => {
   });
   tickFns.forEach((fn) => { try { fn(); } catch (e) { /* 忽略 */ } });
 }, 500);
+
+// ---- 上課中保持螢幕不睡著（平板睡著會斷線、不同步）。支援的瀏覽器才有效（iPad iOS 16.4 以上）----
+let wakeLock = null, wantAwake = false;
+async function grabWake() {
+  if (!wantAwake || wakeLock || document.hidden || !("wakeLock" in navigator)) return;
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+  } catch (e) { /* 不支援或被拒絕就算了 */ }
+}
+export function keepAwake(on = true) {
+  wantAwake = on;
+  if (on) grabWake(); else if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener("visibilitychange", grabWake);
+// iPad 需要使用者碰過畫面才給：第一次點畫面時再要一次
+document.addEventListener("pointerdown", grabWake, { passive: true });
