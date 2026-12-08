@@ -809,6 +809,16 @@ async function randomPick(onlyWrong) {
   renderLiveBody();
 }
 
+// 畫圖題點座號：作答中＝在這台手機上看他的畫（不投影）；停止作答後＝把他的畫投影出來
+function drawSeatTap(seat, m) {
+  if (live.session?.activity?.type !== "draw") return false;
+  if (!liveInfo(live.session).closed) { detail(seat); return true; }
+  const r = live.responses.find((x) => x.uid === m.uid && x.drawing);
+  if (!r) { toast(`${seat} 號還沒交畫`); return true; }
+  guessShow(m.uid).catch((e) => toast("投影失敗：" + e.message));
+  return true;
+}
+
 function detail(seat) {
   const m = live.members.find((x) => x.seat === seat);
   const r = m && live.responses.find((x) => x.uid === m.uid);
@@ -1115,11 +1125,23 @@ function renderClassView() {
   for (let n = 1; n <= seatCount(); n++) {
     const m = bySeat.get(n);
     const cls = !m ? "" : collecting && answered.has(m.uid) ? "done" : "in";
-    dots += `<span class="dot ${cls}">${n}</span>`;
+    dots += `<span class="dot ${cls}" data-seat="${n}">${n}</span>`;
   }
   $("#cv-strip").innerHTML = `<div class="cv-strip">
     <b>${collecting ? `已交 ${live.responses.length} / ${live.members.length}` : `已加入 ${live.members.length} 人`}</b>
     <div class="dots">${dots}</div></div>`;
+  // 手機（不會被投影）在上課畫面也能點座號看畫／投影畫；iPad 鏡像時不綁，避免誤觸
+  if (window.innerWidth < 700) {
+    $("#cv-strip").querySelectorAll(".dot[data-seat]").forEach((el) => {
+      const seat = Number(el.dataset.seat);
+      el.style.cursor = "pointer";
+      el.onclick = () => {
+        const m = bySeat.get(seat);
+        if (!m) return toast(`${seat} 號還沒加入`);
+        if (!drawSeatTap(seat, m)) detail(seat);
+      };
+    });
+  }
   const ctl = $("#cv-controls");
   ctl.innerHTML = controlBarHtml(s) + `<div style="margin-top:8px">${displayBarHtml(s)}</div>`;
   bindControls(ctl, s);
@@ -1279,14 +1301,7 @@ function renderPrivateView() {
     pressable(el, () => {
       const m = bySeat.get(seat);
       if (!m) return;
-      // 畫圖題作答中：點座號＝在手機上看這位同學的畫（不投影）
-      if (live.session?.activity?.type === "draw" && !liveInfo(live.session).closed) return detail(seat);
-      // 畫圖題停止作答後：點座號＝把這位同學的畫投影出來猜
-      if (live.session?.activity?.type === "draw" && liveInfo(live.session).closed) {
-        const r = live.responses.find((x) => x.uid === m.uid && x.drawing);
-        if (!r) return toast(`${seat} 號還沒交畫`);
-        return guessShow(m.uid).catch((e) => toast("投影失敗：" + e.message));
-      }
+      if (drawSeatTap(seat, m)) return;
       toggleSelect(m.uid);
     }, () => detail(seat));
   });
