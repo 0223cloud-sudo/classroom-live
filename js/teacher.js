@@ -826,6 +826,37 @@ function answerCard(r, { title = "", again = null } = {}) {
   renderLiveBody();
 }
 
+// 各選項的人：誰選了哪個選項、寫了什麼理由；點人＝答案卡（可投影），或把同一個選項的想法一起投影
+function optionPeople() {
+  const a = live.session.activity, closed = liveInfo(live.session).closed;
+  const chose = (r, i) => a.type === "multi" ? (r.multi || []).includes(i) : r.choice === i;
+  const groups = (a.options || []).map((o, i) => ({ i, o, rs: live.responses.filter((r) => chose(r, i)).sort((x, y) => x.seat - y.seat) }));
+  const m = modal(`<h2>👥 各選項的人 <span class="muted small">（只有你看得到）</span></h2>
+    ${!closed ? `<p class="muted small">按「停止作答」後才能投影；現在可以先看。</p>` : ""}
+    ${groups.map((g) => `<div class="opt-group">
+      <div class="row" style="align-items:center;margin:10px 0 4px">
+        <b class="grow">${LETTERS[g.i]}. ${esc(g.o)}　<span class="muted">${g.rs.length} 人</span></b>
+        ${closed && g.rs.length ? `<button class="btn secondary sm" data-optproj="${g.i}">📺 投影 ${LETTERS[g.i]} 的想法</button>` : ""}
+      </div>
+      ${g.rs.length ? g.rs.map((r) => `<div class="ans" data-card="${r.uid}" style="cursor:pointer">
+        <div class="meta">${r.seat} 號 ${esc(r.name)}</div>${r.text ? `<div class="txt">${esc(r.text)}</div>` : `<div class="muted small">（沒有寫理由）</div>`}</div>`).join("")
+      : `<p class="muted small" style="margin:0">沒有人選</p>`}</div>`).join("")}
+    <p class="muted small" style="margin-top:10px">點一位同學＝看他的答案、單獨投影。「📺 投影 A 的想法」＝把選 A 的同學的理由並排投影（最多 ${ideaCount()} 份，份數在控制台的「份」選；姓名照「🏷️ 顯示姓名」）。</p>
+    <button class="btn ghost" data-c="close" style="margin-top:8px">關閉</button>`);
+  m.querySelectorAll("[data-card]").forEach((el) => el.onclick = () => {
+    const r = live.responses.find((x) => x.uid === el.dataset.card);
+    if (r) { m.remove(); answerCard(r); }
+  });
+  m.querySelectorAll("[data-optproj]").forEach((b) => b.onclick = () => {
+    const g = groups[Number(b.dataset.optproj)];
+    const withText = g.rs.filter((r) => r.text), pool = withText.length ? withText : g.rs;
+    live.selected = shuffle(pool).slice(0, ideaCount()).map((r) => r.uid);
+    m.remove();
+    setProjection("answers", { named: ideaNamed(), kind: "picked" });
+  });
+  m.querySelector("[data-c=close]").onclick = () => m.remove();
+}
+
 // 點座號（不是畫圖題）：跳出他的答案卡，可以直接投影
 function seatTap(seat, m) {
   const r = live.responses.find((x) => x.uid === m.uid);
@@ -958,6 +989,7 @@ function displayBarHtml(s) {
     <span class="muted small">討論：</span>
     <button class="btn secondary sm ${kind === "ideas" ? "on" : ""}" data-ctl="ideas" ${ok ? "" : "disabled"} title="${closed ? "挑幾份答案不一樣的想法並排" : wait}">${a.type === "draw" ? "🖌 看看大家的畫" : "💬 看看大家的想法"}</button>
     ${hasAnswerKey() ? `<button class="btn secondary sm ${kind === "wrong" ? "on" : ""}" data-ctl="wrongideas" ${ok ? "" : "disabled"} title="${closed ? "只抽答錯的，一律匿名" : wait}">🎭 看看答錯的原因</button>` : ""}
+    ${["choice", "multi"].includes(a.type) && !safe && (liveView === "private" || window.innerWidth < 700) ? `<button class="btn secondary sm" data-ctl="optpeople" ${live.responses.length ? "" : "disabled"} title="誰選了哪個選項、寫了什麼">👥 各選項的人</button>` : ""}
     ${liveView === "private" ? `<button class="btn secondary sm ${kind === "picked" ? "on" : ""}" data-proj="answers" ${closed && live.selected.length ? "" : "disabled"} title="${closed ? "在座位表或答案列表點選後投影" : wait}">📌 投影選取的想法（${live.selected.length}）</button>` : ""}
     <select data-opt="count" title="一次抽幾份" style="width:auto;padding:6px 8px">${[2, 3, 4].map((n) => `<option value="${n}" ${n === cnt ? "selected" : ""}>${n} 份</option>`).join("")}</select>
     <button class="btn ghost sm" data-ctl="names" title="只影響「看看大家的想法」和「投影選取的想法」；答錯的一律匿名">🏷️ 顯示姓名：${ideaNamed() ? "開" : "關"}</button>
@@ -976,6 +1008,7 @@ function bindControls(root, s) {
     else if (c === "lock") toggleLock();
     else if (c === "ideas") pickIdeas("ideas");
     else if (c === "wrongideas") pickIdeas("wrong");
+    else if (c === "optpeople") optionPeople();
     else if (c === "names") { setPref("ideaNamed", ideaNamed() ? "0" : "1"); live.cvKey = null; renderLiveBody(); }
     else if (c === "dlscroll") downloadScroll(s.activity.scroll || []).catch((e) => toast("下載失敗：" + e.message));
     else if (c === "guess") guessShow().catch((e) => toast("投影失敗：" + (e.code || e.message)));
@@ -1246,7 +1279,7 @@ function renderPrivateView() {
   const counts = chartCounts();
   const maxC = Math.max(1, ...counts);
   const bars = a.type === "choice" || a.type === "multi" ? `<div class="bars">${(a.options || []).map((o, i) => `
-    <div class="bar-row"><b>${LETTERS[i]}</b><div><div class="bar ${!safe && isAnswerOpt(i) ? "ok" : ""}" style="width:${counts[i] / maxC * 100}%"></div></div><span>${counts[i]}</span></div>`).join("")}</div>`
+    <div class="bar-row" data-optrow="${i}" style="cursor:pointer" title="看選這個選項的人"><b>${LETTERS[i]}</b><div><div class="bar ${!safe && isAnswerOpt(i) ? "ok" : ""}" style="width:${counts[i] / maxC * 100}%"></div></div><span>${counts[i]}</span></div>`).join("")}</div>`
     : a.type === "match" && !safe ? `<div class="small muted">每一列答對人數</div><div class="bars">${(a.left || []).map((l, i) => `
     <div class="bar-row" style="grid-template-columns:5em 1fr 3em"><b>${esc(l)}</b><div><div class="bar ok" style="width:${counts[i] / Math.max(1, live.responses.length) * 100}%"></div></div><span>${counts[i]}/${live.responses.length}</span></div>`).join("")}</div>` : "";
 
@@ -1332,6 +1365,7 @@ function renderPrivateView() {
     }, () => detail(seat));
   });
   root.querySelectorAll(".ans[data-uid]").forEach((el) => el.onclick = () => toggleSelect(el.dataset.uid));
+  if (!safe) root.querySelectorAll("[data-optrow]").forEach((el) => el.onclick = () => optionPeople());
   root.querySelectorAll("[data-rep]").forEach((b) => b.onclick = (e) => {
     e.stopPropagation();
     setGroupPick(s.index, Number(b.dataset.rep), b.dataset.repuid);
