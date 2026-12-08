@@ -789,10 +789,16 @@ async function randomPick(onlyWrong) {
   if (!fresh.length) fresh = pool; // 大家都被抽過了，就重新開始
   const r = fresh[Math.floor(Math.random() * fresh.length)];
   await updateDoc(doc(db, "sessions", live.code), { picked: [...new Set([...picked, r.uid])] });
+  answerCard(r, { title: `🎲 抽到了${onlyWrong ? "（答錯的同學）" : ""}`, again: () => randomPick(onlyWrong) });
+}
+
+// 一位同學的答案卡（只有老師看得到），可以直接投影：抽籤、點座號都用這個
+function answerCard(r, { title = "", again = null } = {}) {
   const a = live.session.activity, ok = isCorrect(r);
   const closed = liveInfo(live.session).closed;
+  const sel = live.selected.includes(r.uid);
   const m = modal(`<div class="center">
-    <div class="muted">🎲 抽到了${onlyWrong ? "（答錯的同學）" : ""}</div>
+    ${title ? `<div class="muted">${title}</div>` : ""}
     <div style="font-size:3rem;font-weight:800;line-height:1.2">${r.seat} 號</div>
     <div style="font-size:1.4rem">${esc(r.name)}</div></div>
     <div class="card" style="margin:12px 0;box-shadow:none;border:1px solid var(--line)">
@@ -805,17 +811,26 @@ async function randomPick(onlyWrong) {
     ${closed ? `<div class="ctrl-grid">
       <button class="btn" data-c="named">📺 投影他的想法（具名）</button>
       <button class="btn secondary" data-c="anon">🎭 匿名投影</button></div>`
-      : `<p class="muted small">停止作答後才能投影，避免影響還在作答的同學。</p>`}
+      : `<p class="muted small">按「停止作答」後才能投影，避免影響還在作答的同學。</p>`}
     <div class="ctrl-grid" style="margin-top:8px">
-      <button class="btn ghost" data-c="again">🎲 再抽一位</button>
+      ${again ? `<button class="btn ghost" data-c="again">🎲 再抽一位</button>` : ""}
+      ${closed && !again ? `<button class="btn ghost" data-c="sel">${sel ? "➖ 從多份比較中移除" : "➕ 加入多份比較"}</button>` : ""}
       <button class="btn ghost" data-c="close">關閉</button></div>
-    <p class="muted small" style="margin-top:10px">⭐ 抽過的同學，座號旁會有星星；下次會優先抽還沒被抽過的人。</p>`);
+    ${again ? `<p class="muted small" style="margin-top:10px">⭐ 抽過的同學，座號旁會有星星；下次會優先抽還沒被抽過的人。</p>` : ""}`);
   const project = (named) => { m.remove(); live.selected = [r.uid]; setProjection("answers", { named, kind: "picked" }); };
   m.querySelector("[data-c=named]")?.addEventListener("click", () => project(true));
   m.querySelector("[data-c=anon]")?.addEventListener("click", () => project(false));
-  m.querySelector("[data-c=again]").onclick = () => { m.remove(); randomPick(onlyWrong); };
+  m.querySelector("[data-c=again]")?.addEventListener("click", () => { m.remove(); again(); });
+  m.querySelector("[data-c=sel]")?.addEventListener("click", () => { m.remove(); toggleSelect(r.uid); });
   m.querySelector("[data-c=close]").onclick = () => m.remove();
   renderLiveBody();
+}
+
+// 點座號（不是畫圖題）：跳出他的答案卡，可以直接投影
+function seatTap(seat, m) {
+  const r = live.responses.find((x) => x.uid === m.uid);
+  if (!r) return toast(`${seat} 號這一頁還沒作答`);
+  answerCard(r);
 }
 
 // 畫圖題點座號：作答中＝在這台手機上看他的畫（不投影）；停止作答後＝把他的畫投影出來
@@ -1149,7 +1164,7 @@ function renderClassView() {
       el.onclick = () => {
         const m = bySeat.get(seat);
         if (!m) return toast(`${seat} 號還沒加入`);
-        if (!drawSeatTap(seat, m)) detail(seat);
+        if (!drawSeatTap(seat, m)) seatTap(seat, m);
       };
     });
   }
@@ -1261,7 +1276,7 @@ function renderPrivateView() {
             ${safe ? "" : `<span><i style="border-color:var(--ok);background:var(--ok-soft)"></i>答對</span>
             ${["match", "multi"].includes(a.type) ? `<span><i style="border-color:var(--partial);background:var(--partial-soft)"></i>部分對</span>` : ""}
             <span><i style="border-color:var(--bad);background:var(--bad-soft)"></i>答錯</span>`}` : ""}
-            <span>${a.type === "draw" ? (closed ? "點一下：投影他的畫來猜" : "點一下：看他的畫") : "點一下：選取投影"}｜長按：看答案｜★ 被抽過</span>
+            <span>${a.type === "draw" ? (closed ? "點一下：投影他的畫來猜" : "點一下：看他的畫") : "點一下：看答案、投影"}｜長按：看答案｜★ 被抽過</span>
           </div>
         </div>
         <div class="card mini-q">
@@ -1313,7 +1328,7 @@ function renderPrivateView() {
       const m = bySeat.get(seat);
       if (!m) return;
       if (drawSeatTap(seat, m)) return;
-      toggleSelect(m.uid);
+      seatTap(seat, m);
     }, () => detail(seat));
   });
   root.querySelectorAll(".ans[data-uid]").forEach((el) => el.onclick = () => toggleSelect(el.dataset.uid));

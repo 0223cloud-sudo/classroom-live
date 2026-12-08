@@ -25,6 +25,7 @@ let unsubSession = null;
 let session = null;
 let renderKey = "";
 let lastHint = "";
+let lastShown = "";
 let mine = null;     // 我這一題已送出的答案
 let drawUnlocked = false; // 畫圖題送出後，學生按了「解除，再修改」
 let draft = { choice: null, text: "" };
@@ -190,6 +191,10 @@ async function onSession() {
   const hint = s.projection?.mode === "guess" && !s.projection.text ? s.projection.hint || "" : "";
   if (hint && hint !== lastHint) document.querySelector(".guess-hint")?.scrollIntoView({ behavior: "smooth", block: "center" });
   lastHint = hint;
+  // 老師投影了同學的答案：捲到「大螢幕」那一塊
+  const shownKey = s.projection?.mode === "answers" ? JSON.stringify((s.projection.items || []).map((x) => x.uid)) : "";
+  if (shownKey && shownKey !== lastShown && !indexChanged) document.querySelector(".shared")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  lastShown = shownKey;
 }
 
 // ---- 作答畫面 ----
