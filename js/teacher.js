@@ -3,7 +3,7 @@ import {
   auth, db, doc, getDoc, setDoc, updateDoc as fbUpdateDoc, deleteDoc, addDoc, collection, query, where,
   getDocs, onSnapshot, serverTimestamp, writeBatch, onAuthStateChanged, signOut,
   signInGoogle, isTeacher, uploadImage, resolveImage, esc, $, LETTERS, studentUrl,
-  groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf,
+  groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf, watchVersion,
 } from "./firebase.js";
 import { renderScreen, qrSvg } from "./projection.js";
 import { initTextSize } from "./textsize.js";
@@ -31,6 +31,15 @@ window.addEventListener("unhandledrejection", (e) => {
   if (e.reason?.shown) { e.preventDefault(); return; }
   if (e.reason?.code) toast("⚠️ 沒有完成：" + e.reason.code);
 });
+// 有新版本：老師可能正在編輯課程，所以不自動重新整理，跳出按鈕讓老師自己按
+watchVersion((v) => {
+  const bar = document.createElement("div");
+  bar.className = "update-bar";
+  bar.innerHTML = `🆕 系統有新版本（${v}）<button class="btn sm">立刻更新</button>`;
+  bar.querySelector("button").onclick = () => location.reload();
+  document.body.appendChild(bar);
+  return true;
+});
 window.addEventListener("offline", () => toast("⚠️ 網路斷了，按的東西不會同步到大螢幕"));
 window.addEventListener("online", () => toast("✅ 網路恢復了"));
 function show(id) { ["v-loading", "v-login", "v-app"].forEach((v) => $("#" + v).classList.toggle("hidden", v !== id)); }
@@ -52,7 +61,9 @@ function modal(html) {
   const m = document.createElement("div");
   m.className = "modal";
   m.innerHTML = `<div class="card">${html}</div>`;
-  m.addEventListener("click", (e) => { if (e.target === m) m.remove(); });
+  // 手機點一下打開視窗時，同一下「點擊」會落在背景上把視窗關掉，所以剛打開的 0.5 秒內不理背景
+  const born = Date.now();
+  m.addEventListener("click", (e) => { if (e.target === m && Date.now() - born > 500) m.remove(); });
   document.body.appendChild(m);
   return m;
 }
@@ -767,7 +778,7 @@ async function randomPick(onlyWrong) {
     <div style="font-size:1.4rem">${esc(r.name)}</div></div>
     <div class="card" style="margin:12px 0;box-shadow:none;border:1px solid var(--line)">
       <div class="muted small">他的答案（只有你看得到）${ok === true ? ` <span class="tag ok">對</span>` : ok === false ? ` <span class="tag bad">錯</span>` : ""}</div>
-      ${r.drawing ? `<img class="thumb" src="${r.drawing}" alt="">` : ""}
+      ${r.drawing ? `<img class="thumb" src="${r.drawing}" alt="" style="width:100%;max-width:640px;height:auto;border:1px solid var(--line)">` : ""}
       ${a.type === "match" ? pairsHtml(r) : ""}${a.type === "multi" ? multiHtml(r) : ""}
       ${r.choice != null ? `<div><b>${LETTERS[r.choice]}. ${esc(a.options[r.choice])}</b></div>` : ""}
       ${r.text ? `<div style="white-space:pre-wrap">${esc(r.text)}</div>` : ""}
@@ -794,7 +805,7 @@ function detail(seat) {
   const a = live.session.activity;
   modal(`<h2>${seat} 號 ${esc(m?.name || live.roster.find((x) => x.seat === seat)?.name || "")}</h2>
     ${!m ? `<p class="muted">還沒有加入這堂課</p>` : !r ? `<p class="muted">已加入，這一頁還沒作答</p>` : `
-      ${r.drawing ? `<img class="thumb" src="${r.drawing}" alt="">` : ""}
+      ${r.drawing ? `<img class="thumb" src="${r.drawing}" alt="" style="width:100%;max-width:640px;height:auto;border:1px solid var(--line)">` : ""}
       ${a.type === "match" ? `<div style="margin-bottom:10px">${pairsHtml(r)}</div>` : ""}
       ${a.type === "multi" ? `<div style="margin-bottom:10px">${multiHtml(r, true)}</div>` : ""}
       ${r.choice != null ? `<p><b>${LETTERS[r.choice]}. ${esc(a.options[r.choice])}</b>
@@ -1019,15 +1030,22 @@ function whoHtml(s) {
 }
 
 // 學生一直加入、交卷時，畫面最多每 0.25 秒更新一次（以前每來一筆就整頁重畫，手機會卡）
-let renderQueued = false, lastRender = 0;
+// 老師手指按著座號時先不要重畫，不然按到一半座號被換掉，點了沒反應
+let renderQueued = false, lastRender = 0, pressing = false, pressPending = false;
+document.addEventListener("pointerdown", (e) => { if (e.target.closest?.("#tab-live")) pressing = true; }, true);
+const unpress = () => { if (!pressing) return; pressing = false; if (pressPending) { pressPending = false; setTimeout(renderLiveBody, 50); } };
+document.addEventListener("pointerup", unpress, true);
+document.addEventListener("pointercancel", unpress, true);
 function renderLiveBody() {
   if (!live.code || !live.session || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => requestAnimationFrame(() => {
-    renderQueued = false; lastRender = Date.now();
+  setTimeout(() => {
+    renderQueued = false;
+    if (pressing) { pressPending = true; return; }
+    lastRender = Date.now();
     if (!live.code || !live.session) return;
     if (liveView === "class") renderClassView(); else { renderPrivateView(); reuseDrawings($("#tab-live")); }
-  }), Math.max(0, 250 - (Date.now() - lastRender)));
+  }, Math.max(0, 250 - (Date.now() - lastRender)));
 }
 // 學生的畫：同一張畫用同一個圖片元件，重畫畫面時不用重新載入
 const drawingEls = new Map();
@@ -1200,7 +1218,7 @@ function renderPrivateView() {
             ${safe ? "" : `<span><i style="border-color:var(--ok);background:var(--ok-soft)"></i>答對</span>
             ${["match", "multi"].includes(a.type) ? `<span><i style="border-color:var(--partial);background:var(--partial-soft)"></i>部分對</span>` : ""}
             <span><i style="border-color:var(--bad);background:var(--bad-soft)"></i>答錯</span>`}` : ""}
-            <span>${a.type === "draw" && closed ? "點一下：投影他的畫來猜" : "點一下：選取投影"}｜長按：看答案｜★ 被抽過</span>
+            <span>${a.type === "draw" ? (closed ? "點一下：投影他的畫來猜" : "點一下：看他的畫") : "點一下：選取投影"}｜長按：看答案｜★ 被抽過</span>
           </div>
         </div>
         <div class="card mini-q">
@@ -1251,6 +1269,8 @@ function renderPrivateView() {
     pressable(el, () => {
       const m = bySeat.get(seat);
       if (!m) return;
+      // 畫圖題作答中：點座號＝在手機上看這位同學的畫（不投影）
+      if (live.session?.activity?.type === "draw" && !liveInfo(live.session).closed) return detail(seat);
       // 畫圖題停止作答後：點座號＝把這位同學的畫投影出來猜
       if (live.session?.activity?.type === "draw" && liveInfo(live.session).closed) {
         const r = live.responses.find((x) => x.uid === m.uid && x.drawing);

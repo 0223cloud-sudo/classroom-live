@@ -38,8 +38,10 @@
     </div>
   </div>
   <script type="module">
-    import { auth, db, doc, collection, query, where, onSnapshot, onAuthStateChanged,
-      signInGoogle, signInSeat, isTeacher, signOut, $ } from "./js/firebase.js";
+    import { auth, db, doc, getDoc, collection, query, where, onSnapshot, onAuthStateChanged,
+      signInGoogle, signInSeat, isTeacher, signOut, $, watchVersion } from "./js/firebase.js";
+    // 有新版本就直接重新整理（投影畫面沒有要保存的東西）
+    watchVersion(() => { location.reload(); return true; });
     import { renderScreen } from "./js/projection.js";
 
     // 網址可以帶 ?s=代碼；不帶的話自動跟著最新開始的課堂
@@ -56,12 +58,28 @@
       // （投影畫面只顯示要給全班看的內容，沒有姓名和對錯）
       if (!u) { signInSeat().catch(() => $("#login").classList.remove("hidden")); return; }
       $("#login").classList.add("hidden");
+      // 先找出要跟的課堂，再直接盯著那一堂（和學生平板一樣快）
+      let cur = null, unsubDoc = null;
+      const follow = (c) => {
+        if (c === cur) return;
+        cur = c;
+        if (unsubDoc) { unsubDoc(); unsubDoc = null; }
+        if (!c) return renderScreen($("#root"), null);
+        unsubDoc = onSnapshot(doc(db, "sessions", c), (d) => renderScreen($("#root"), d.exists() && d.data().active ? d.data() : null));
+      };
       const q = query(collection(db, "sessions"), where("active", "==", true));
-      unsub = onSnapshot(q, (qs) => {
+      const unsubQ = onSnapshot(q, (qs) => {
         const all = qs.docs.map((d) => d.data());
         const s = fixed ? all.find((x) => x.code === fixed)
           : all.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))[0];
-        renderScreen($("#root"), s || null);
+        follow(s ? s.code : null);
+      });
+      unsub = () => { unsubQ(); if (unsubDoc) unsubDoc(); cur = null; };
+      // 電腦睡著又醒來：馬上重新讀一次，不用等自動重新連線
+      document.addEventListener("visibilitychange", async () => {
+        if (document.hidden || !cur) return;
+        const d = await getDoc(doc(db, "sessions", cur)).catch(() => null);
+        if (d && d.exists()) renderScreen($("#root"), d.data().active ? d.data() : null);
       });
     });
   </script>

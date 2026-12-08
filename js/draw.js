@@ -77,8 +77,9 @@ export function createPad() {
     const r = canvas.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width * PAD_W, (e.clientY - r.top) / r.height * PAD_H];
   };
-  // 防手掌：只有「筆正在畫」或「筆剛離開 0.8 秒內」才不理手指；筆放下以後手指照常可以畫
-  const palm = () => penDown || Date.now() - lastPen < 800;
+  // 防手掌：只有「筆正在畫」或「筆剛離開 0.5 秒內」才不理手指；筆放下以後手指照常可以畫
+  // （筆 3 秒沒動就當作已經放開，免得漏掉「放開」時手指一直不能畫）
+  const palm = () => (penDown && Date.now() - lastPen < 3000) || Date.now() - lastPen < 500;
 
   canvas.addEventListener("pointerdown", (e) => {
     if (!pad.enabled) return;
@@ -88,9 +89,10 @@ export function createPad() {
       // 手掌先碰到、正在「畫」的那一筆不算
       if (cur && cur.touch) { pad.strokes.splice(pad.strokes.indexOf(cur), 1); cur = null; redraw(); }
     } else if (e.pointerType === "touch" && palm()) return;
-    if (cur) return; // 一次只畫一筆，第二根手指不算
+    // 上一筆沒有收到「放開」（平板偶爾會漏掉）：直接結束它，不要讓畫板卡住
+    if (cur) { if (cur.pen && e.pointerType !== "pen" && Date.now() - lastPen < 3000) return; finish(cur); delete cur.id; delete cur.touch; delete cur.pen; cur = null; }
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-    cur = { color: pad.color, size: pad.size, erase: pad.eraser, pts: [pos(e)], id: e.pointerId, touch: e.pointerType === "touch" };
+    cur = { color: pad.color, size: pad.size, erase: pad.eraser, pts: [pos(e)], id: e.pointerId, touch: e.pointerType === "touch", pen: e.pointerType === "pen" };
     pad.strokes.push(cur);
     pad.changed = true;
     line(cur);
@@ -106,8 +108,9 @@ export function createPad() {
   });
   const end = (e) => {
     if (e.pointerType === "pen") { penDown = false; lastPen = Date.now(); }
-    if (cur && e.pointerId === cur.id) { finish(cur); delete cur.id; delete cur.touch; cur = null; }
+    if (cur && e.pointerId === cur.id) { finish(cur); delete cur.id; delete cur.touch; delete cur.pen; cur = null; }
   };
+  canvas.addEventListener("lostpointercapture", end);
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   // iPad：避免畫圖時整頁跟著捲動或放大

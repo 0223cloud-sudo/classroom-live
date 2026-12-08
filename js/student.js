@@ -2,7 +2,7 @@
 import {
   auth, db, doc, getDoc, setDoc, collection, getDocs, onSnapshot, serverTimestamp,
   onAuthStateChanged, signOut, signInGoogle, signInSeat, resolveImage, esc, $, LETTERS,
-  timerHtml, isRandomDraw, drawTaskOf,
+  timerHtml, isRandomDraw, drawTaskOf, watchVersion,
 } from "./firebase.js";
 import { createPad } from "./draw.js";
 import { ALLOW_SEAT_LOGIN } from "./config.js";
@@ -27,6 +27,17 @@ let renderKey = "";
 let mine = null;     // 我這一題已送出的答案
 let draft = { choice: null, text: "" };
 let pad = null;      // 畫圖題的畫板（換頁才重新建立，畫面重畫時接回去）
+
+// 有新版本：不在作答中（或已經送出）才重新整理，免得畫到一半的畫不見
+let newVersion = false;
+const safeToReload = () => !session || session.state !== "answering" || (!!mine && !(pad && pad.changed));
+watchVersion(() => { newVersion = true; if (safeToReload()) location.reload(); return true; });
+// 平板睡著又醒來：馬上重新讀一次課堂，不用等自動重新連線
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden || !code || !unsubSession) return;
+  const d = await getDoc(doc(db, "sessions", code)).catch(() => null);
+  if (d && d.exists() && d.data().active) { session = d.data(); onSession(); }
+});
 
 if (ALLOW_SEAT_LOGIN) $("#seat-login").classList.remove("hidden");
 
@@ -145,6 +156,7 @@ async function join(c) {
 
 async function onSession() {
   const s = session;
+  if (newVersion && safeToReload()) return location.reload();
   // 抽籤畫圖：只有「我拿到哪一句」改變才要重畫（別人拿到籤不用）
   const myDeal = s.deals?.[s.index]?.[user.uid] ?? null;
   const key = `${s.index}|${s.state}|${JSON.stringify(s.reveal || null)}|${JSON.stringify(s.activity || null)}|${JSON.stringify(s.projection ? { ...s.projection, joined: null } : null)}|${myDeal}`;

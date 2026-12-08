@@ -119,6 +119,21 @@ export function drawTaskOf(a, s, uid, seat) {
   return k < 0 ? null : { k, name: a.groups[k].name, text: a.groups[k].text };
 }
 
+// ---- 自動更新：開著的頁面每 1 分鐘看一次有沒有新版本 ----
+// （以前只在打開頁面時檢查，上課前就開著的平板會一直用舊版）
+export function watchVersion(onNew) {
+  let told = false;
+  const check = async () => {
+    try {
+      const v = String((await (await fetch("version.json", { cache: "no-store" })).json()).v);
+      const cur = localStorage.getItem("appVersion");
+      if (cur && v !== cur && !told) { told = !!onNew(v); }
+    } catch (e) { /* 離線就下次再看 */ }
+  };
+  setInterval(check, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+}
+
 // ---- 倒數計時：頁面上所有 [data-ends] 的元素每半秒更新 ----
 export function fmtLeft(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
