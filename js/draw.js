@@ -26,21 +26,47 @@ export function createPad() {
     el, strokes: [], bg: null, enabled: true, changed: false,
     color: COLORS[0], size: SIZES[1].w, eraser: false,
   };
-  let cur = null, penSeen = false, clearArmed = false;
+  let cur = null, clearArmed = false, penDown = false, lastPen = 0;
 
-  function line(s) {
+  function style(s) {
     ctx.strokeStyle = s.erase ? "#ffffff" : s.color;
     ctx.fillStyle = ctx.strokeStyle;
     ctx.lineWidth = s.size; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  }
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  // 整筆重畫（復原、清除、重新整理時才用）
+  function line(s) {
+    style(s);
     const p = s.pts;
     if (p.length === 1) { ctx.beginPath(); ctx.arc(p[0][0], p[0][1], s.size / 2, 0, Math.PI * 2); ctx.fill(); return; }
     ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]);
+    let m = p[0];
     for (let i = 1; i < p.length - 1; i++) {
-      const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2;
-      ctx.quadraticCurveTo(p[i][0], p[i][1], mx, my);
+      m = mid(p[i], p[i + 1]);
+      ctx.quadraticCurveTo(p[i][0], p[i][1], m[0], m[1]);
     }
     ctx.lineTo(p[p.length - 1][0], p[p.length - 1][1]);
     ctx.stroke();
+  }
+  // 畫的時候只接著畫新的那一小段（以前每動一下就整張重畫，畫越多越鈍）
+  function extend(s, from) {
+    const p = s.pts;
+    style(s);
+    ctx.beginPath();
+    for (let i = Math.max(1, from); i < p.length - 1; i++) {
+      const a = i === 1 ? p[0] : mid(p[i - 1], p[i]);
+      const b = mid(p[i], p[i + 1]);
+      ctx.moveTo(a[0], a[1]);
+      ctx.quadraticCurveTo(p[i][0], p[i][1], b[0], b[1]);
+    }
+    ctx.stroke();
+  }
+  function finish(s) {
+    const p = s.pts;
+    if (p.length < 2) return;
+    const a = p.length === 2 ? p[0] : mid(p[p.length - 2], p[p.length - 1]);
+    style(s);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(p[p.length - 1][0], p[p.length - 1][1]); ctx.stroke();
   }
   function redraw() {
     ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, PAD_W, PAD_H);
@@ -51,14 +77,20 @@ export function createPad() {
     const r = canvas.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width * PAD_W, (e.clientY - r.top) / r.height * PAD_H];
   };
+  // 防手掌：只有「筆正在畫」或「筆剛離開 0.8 秒內」才不理手指；筆放下以後手指照常可以畫
+  const palm = () => penDown || Date.now() - lastPen < 800;
 
   canvas.addEventListener("pointerdown", (e) => {
     if (!pad.enabled) return;
-    if (e.pointerType === "pen") penSeen = true;
-    if (penSeen && e.pointerType === "touch") return; // 用觸控筆時，手掌碰到螢幕不算
     e.preventDefault();
-    canvas.setPointerCapture(e.pointerId);
-    cur = { color: pad.color, size: pad.size, erase: pad.eraser, pts: [pos(e)], id: e.pointerId };
+    if (e.pointerType === "pen") {
+      penDown = true; lastPen = Date.now();
+      // 手掌先碰到、正在「畫」的那一筆不算
+      if (cur && cur.touch) { pad.strokes.splice(pad.strokes.indexOf(cur), 1); cur = null; redraw(); }
+    } else if (e.pointerType === "touch" && palm()) return;
+    if (cur) return; // 一次只畫一筆，第二根手指不算
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    cur = { color: pad.color, size: pad.size, erase: pad.eraser, pts: [pos(e)], id: e.pointerId, touch: e.pointerType === "touch" };
     pad.strokes.push(cur);
     pad.changed = true;
     line(cur);
@@ -66,11 +98,16 @@ export function createPad() {
   canvas.addEventListener("pointermove", (e) => {
     if (!cur || e.pointerId !== cur.id) return;
     e.preventDefault();
-    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    if (e.pointerType === "pen") lastPen = Date.now();
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    const from = cur.pts.length - 1;
     for (const ev of evs.length ? evs : [e]) cur.pts.push(pos(ev));
-    redraw();
+    extend(cur, from);
   });
-  const end = (e) => { if (cur && e.pointerId === cur.id) cur = null; };
+  const end = (e) => {
+    if (e.pointerType === "pen") { penDown = false; lastPen = Date.now(); }
+    if (cur && e.pointerId === cur.id) { finish(cur); delete cur.id; delete cur.touch; cur = null; }
+  };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   // iPad：避免畫圖時整頁跟著捲動或放大

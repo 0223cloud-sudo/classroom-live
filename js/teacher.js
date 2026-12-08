@@ -1,6 +1,6 @@
 // 老師控制台
 import {
-  auth, db, doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where,
+  auth, db, doc, getDoc, setDoc, updateDoc as fbUpdateDoc, deleteDoc, addDoc, collection, query, where,
   getDocs, onSnapshot, serverTimestamp, writeBatch, onAuthStateChanged, signOut,
   signInGoogle, isTeacher, uploadImage, resolveImage, esc, $, LETTERS, studentUrl,
   groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf,
@@ -16,6 +16,23 @@ function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2400);
 }
+// 送出去的指令：失敗或 6 秒還沒送到資料庫，就跳出提醒（以前手機按了沒送出去也不會知道）
+function updateDoc(...args) {
+  let done = false;
+  const slow = setTimeout(() => { if (!done) toast("⏳ 還沒送到，網路可能不穩，請稍等或檢查網路"); }, 6000);
+  return fbUpdateDoc(...args).then((r) => { done = true; clearTimeout(slow); return r; }, (e) => {
+    done = true; clearTimeout(slow);
+    toast("⚠️ 沒有送出去：" + (e.code === "permission-denied" ? "這個帳號沒有權限" : "請檢查網路後再按一次"));
+    e.shown = true;
+    throw e;
+  });
+}
+window.addEventListener("unhandledrejection", (e) => {
+  if (e.reason?.shown) { e.preventDefault(); return; }
+  if (e.reason?.code) toast("⚠️ 沒有完成：" + e.reason.code);
+});
+window.addEventListener("offline", () => toast("⚠️ 網路斷了，按的東西不會同步到大螢幕"));
+window.addEventListener("online", () => toast("✅ 網路恢復了"));
 function show(id) { ["v-loading", "v-login", "v-app"].forEach((v) => $("#" + v).classList.toggle("hidden", v !== id)); }
 function loadImages(root) {
   root.querySelectorAll("img[data-img]").forEach((img) => {
@@ -164,7 +181,8 @@ function stripActivity(a) {
 let dealTimer = null;
 function scheduleDeals() {
   clearTimeout(dealTimer);
-  dealTimer = setTimeout(() => ensureDeals().catch((e) => toast("發籤失敗：" + (e.code || e.message))), 300);
+  // 等 1～1.5 秒把這段時間加入的人一起派，不要每來一個人就改一次課堂資料
+  dealTimer = setTimeout(() => ensureDeals().catch((e) => toast("發籤失敗：" + (e.code || e.message))), 1000 + Math.random() * 500);
 }
 async function ensureDeals() {
   const s = live.session;
@@ -362,11 +380,15 @@ function matchScore(r) {
   return { ok: (live.session.activity.left || []).filter((_, i) => picks[i] && picks[i] === right[i]).length, total: (live.session.activity.left || []).length };
 }
 
+// 「上課」首頁：進行中的課堂會自己更新（手機先開、iPad 後開課也看得到），
+// 有課在上時最上面出現大按鈕「加入這堂課」，避免手機又開出另一堂
+let liveListUnsub = null, activeSessions = [];
+function stopLiveList() { if (liveListUnsub) { liveListUnsub(); liveListUnsub = null; } }
 async function renderLive() {
+  stopLiveList();
   const root = $("#tab-live");
-  const qs = await getDocs(query(collection(db, "sessions"), where("active", "==", true)));
-  const actives = qs.docs.map((d) => d.data());
   root.innerHTML = `
+    <div id="active-join"></div>
     <div class="card" style="max-width:640px">
       <h2>開始上課</h2>
       ${!classes.length ? `<p class="status-bar wait">還沒有班級，請先到「班級」分頁新增。</p>` : ""}
@@ -375,25 +397,43 @@ async function renderLive() {
       <label class="field"><span>課程</span><select id="st-lesson">${lessons.map((l) => `<option value="${l.id}">${esc(l.title)}（${(l.activities || []).length} 頁）</option>`).join("")}</select></label>
       <button class="btn big" id="btn-start" ${classes.length && lessons.length ? "" : "disabled"}>開始上課</button>
     </div>
-    ${actives.length ? `<div class="card" style="max-width:640px"><h2>進行中的課堂</h2>
+    <div id="active-list"></div>`;
+  $("#btn-start").onclick = startSession;
+  const paint = () => {
+    if (live.code || !$("#active-list")) return;
+    const actives = activeSessions;
+    const newest = actives[0];
+    $("#active-join").innerHTML = newest ? `<div class="card join-banner" style="max-width:640px">
+      <div class="muted small">現在正在上課（大螢幕顯示的是這一堂）</div>
+      <div style="font-size:1.15rem;margin:4px 0 10px"><b>代碼 ${esc(newest.code)}</b>　${esc(newest.className)}・${esc(newest.lessonTitle)}</div>
+      <button class="btn ok big" data-resume="${newest.code}">▶ 加入這堂課（手機當遙控器）</button>
+      <p class="muted small" style="margin:8px 0 0">要控制正在上的課，按這裡就好，<b>不要再按「開始上課」</b>。</p>
+    </div>` : "";
+    $("#active-list").innerHTML = actives.length ? `<div class="card" style="max-width:640px"><h2>進行中的課堂（${actives.length}）</h2>
+      ${actives.length > 1 ? `<p class="status-bar wait small">有 ${actives.length} 堂課同時在進行，手機和 iPad 可能控制到不同堂。用不到的請按「結束」。</p>` : ""}
       ${actives.map((s) => `<div class="list-item"><div class="grow"><b>${esc(s.code)}</b>　${esc(s.className)}・${esc(s.lessonTitle)}</div>
         <button class="btn sm" data-resume="${s.code}">繼續</button>
         <button class="btn danger sm" data-end="${s.code}">結束</button></div>`).join("")}
-    </div>` : ""}`;
-  $("#btn-start").onclick = startSession;
-  root.querySelectorAll("[data-resume]").forEach((b) => b.onclick = () => enterSession(b.dataset.resume));
-  root.querySelectorAll("[data-end]").forEach((b) => b.onclick = async () => {
-    if (!confirm("結束這堂課並清除作答資料？（學生的畫會先存進「作品」）")) return;
-    try { await endSession(b.dataset.end); toast("課堂已結束"); }
-    catch (e) { alert(e.message); }
-    renderLive();
-  });
+    </div>` : "";
+    root.querySelectorAll("[data-resume]").forEach((b) => b.onclick = () => enterSession(b.dataset.resume));
+    root.querySelectorAll("[data-end]").forEach((b) => b.onclick = async () => {
+      if (!confirm("結束這堂課並清除作答資料？（學生的畫會先存進「作品」）")) return;
+      try { await endSession(b.dataset.end); toast("課堂已結束"); }
+      catch (e) { alert(e.message); }
+    });
+  };
+  liveListUnsub = onSnapshot(query(collection(db, "sessions"), where("active", "==", true)), (qs) => {
+    activeSessions = qs.docs.map((d) => d.data())
+      .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    paint();
+  }, () => {});
 }
 
 async function startSession() {
   const cls = classes.find((c) => c.id === $("#st-class").value);
   const lessonId = $("#st-lesson").value;
   if (!cls || !lessonId) return;
+  if (activeSessions.length && !confirm(`現在已經有 ${activeSessions.length} 堂課在進行（代碼 ${activeSessions.map((x) => x.code).join("、")}）。\n\n如果是要用手機控制正在上的課，請按「取消」，再按上面的「加入這堂課」。\n\n確定要再開一堂新的課嗎？`)) return;
   const btn = $("#btn-start");
   btn.disabled = true; btn.textContent = "準備中…";
   try {
@@ -422,6 +462,7 @@ async function startSession() {
 
 async function enterSession(code, presetSession, presetLesson) {
   leaveSession();
+  stopLiveList();
   $("#tab-live").innerHTML = `<div class="card center muted">進入課堂中…</div>`;
   let session = presetSession;
   if (!session) {
@@ -495,6 +536,8 @@ function leaveSession() {
   live.unsubResp = null;
   live.respIndex = -1;
   live.code = null; live.session = null; live.members = []; live.responses = []; live.votes = [];
+  drawingEls.clear();
+  clearTimeout(live.writeTimer); live.writeTimer = null;
 }
 
 // 學生的畫存進「作品集」（drawings）；同一張畫用固定的編號，重複存也不會變兩張
@@ -597,8 +640,9 @@ function pairsHtml(r) {
 
 // 投影統計（長條圖、加入人數）跟著作答即時更新
 function scheduleProjectionStats() {
-  clearTimeout(live.writeTimer);
+  if (live.writeTimer) return; // 已經排好了，到時候一起更新
   live.writeTimer = setTimeout(async () => {
+    live.writeTimer = null;
     const s = live.session; if (!s || !live.code) return;
     const p = s.projection || {};
     const patch = {};
@@ -610,8 +654,8 @@ function scheduleProjectionStats() {
         patch["projection.answered"] = live.responses.length;
       }
     }
-    if (Object.keys(patch).length) await updateDoc(doc(db, "sessions", live.code), patch);
-  }, 500);
+    if (Object.keys(patch).length) await updateDoc(doc(db, "sessions", live.code), patch).catch(() => {});
+  }, 1500 + Math.random() * 1000);
 }
 
 async function setProjection(mode, opts = {}) {
@@ -974,9 +1018,30 @@ function whoHtml(s) {
   </div>`;
 }
 
+// 學生一直加入、交卷時，畫面最多每 0.25 秒更新一次（以前每來一筆就整頁重畫，手機會卡）
+let renderQueued = false, lastRender = 0;
 function renderLiveBody() {
-  if (!live.code || !live.session) return;
-  if (liveView === "class") renderClassView(); else renderPrivateView();
+  if (!live.code || !live.session || renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => requestAnimationFrame(() => {
+    renderQueued = false; lastRender = Date.now();
+    if (!live.code || !live.session) return;
+    if (liveView === "class") renderClassView(); else { renderPrivateView(); reuseDrawings($("#tab-live")); }
+  }), Math.max(0, 250 - (Date.now() - lastRender)));
+}
+// 學生的畫：同一張畫用同一個圖片元件，重畫畫面時不用重新載入
+const drawingEls = new Map();
+function reuseDrawings(root) {
+  const byUid = new Map(live.responses.map((r) => [r.uid, r]));
+  root.querySelectorAll("img[data-dkey]").forEach((ph) => {
+    const src = byUid.get(ph.dataset.dkey)?.drawing || "";
+    let c = drawingEls.get(ph.dataset.dkey);
+    if (!c || c.src !== src) {
+      const el = new Image(); el.alt = ""; el.src = src;
+      c = { src, el }; drawingEls.set(ph.dataset.dkey, c);
+    }
+    ph.replaceWith(c.el);
+  });
 }
 
 function seatCount() {
@@ -1233,7 +1298,7 @@ function drawListHtml(s) {
       <div class="draw-thumbs">${sec.rs.map((r) => {
         const sel = live.selected.indexOf(r.uid), isRep = rep && rep.uid === r.uid;
         return `<div class="ans draw-ans ${sel >= 0 ? "selected" : ""}" data-uid="${r.uid}">
-          <img src="${r.drawing}" alt="">
+          <img data-dkey="${r.uid}" alt="">
           <div class="meta">${sel >= 0 ? `<b>作品 ${LETTERS[sel]}</b> ` : ""}${safe ? "" : `${r.seat} 號 ${esc(r.name)}`}${isRep ? ` <span class="tag ok">⭐ 代表</span>` : ""}
             ${onScreen === r.uid ? ` <span class="tag">📺 投影中</span>` : seen.includes(r.uid) ? ` <span class="tag wait">猜過</span>` : ""}</div>
           ${r.text && !safe ? `<div class="txt small">${esc(r.text)}</div>` : ""}

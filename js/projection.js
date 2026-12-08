@@ -1,7 +1,15 @@
 // 投影畫面：screen.html 與老師控制台的「切到投影畫面」共用
 import { esc, resolveImage, studentUrl, LETTERS, timerHtml, isRandomDraw } from "./firebase.js";
 
+const qrCache = new Map();
 export function qrSvg(text) {
+  // 同一個網址只產生一次（以前每有一個學生加入就重新產生）
+  if (qrCache.has(text)) return qrCache.get(text);
+  const svg = makeQr(text);
+  qrCache.set(text, svg);
+  return svg;
+}
+function makeQr(text) {
   // qrcode-generator（由 <script> 載入成全域變數 qrcode）
   const qr = window.qrcode(0, "M");
   qr.addData(text);
@@ -10,6 +18,10 @@ export function qrSvg(text) {
 }
 
 export async function renderScreen(root, s) {
+  // 內容沒變就不重畫（課堂資料常常只是別人的派籤改了）
+  const key = JSON.stringify(s ? { ...s, deals: null, guessed: null, drawRefs: null, shown: null } : null);
+  if (root._screenKey === key && root.firstChild) return;
+  root._screenKey = key;
   if (!s) {
     root.innerHTML = `<div class="screen-body s-blank"><div class="big">等待老師開始上課…</div></div>`;
     return;

@@ -147,7 +147,7 @@ async function onSession() {
   const s = session;
   // 抽籤畫圖：只有「我拿到哪一句」改變才要重畫（別人拿到籤不用）
   const myDeal = s.deals?.[s.index]?.[user.uid] ?? null;
-  const key = `${s.index}|${s.state}|${JSON.stringify(s.reveal || null)}|${JSON.stringify(s.activity || null)}|${JSON.stringify(s.projection || null)}|${myDeal}`;
+  const key = `${s.index}|${s.state}|${JSON.stringify(s.reveal || null)}|${JSON.stringify(s.activity || null)}|${JSON.stringify(s.projection ? { ...s.projection, joined: null } : null)}|${myDeal}`;
   if (key === renderKey) return;
   const indexChanged = !renderKey || renderKey.split("|")[0] !== String(s.index);
   renderKey = key;

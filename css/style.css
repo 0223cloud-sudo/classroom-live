@@ -324,3 +324,14 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
 .gal-item img { width: 100%; aspect-ratio: 10 / 7; object-fit: contain; background: #fff; border-radius: 6px; cursor: zoom-in; }
 /* 上課畫面（iPad）裡的猜畫圖片矮一點，下面的按鈕才不會被擠出畫面 */
 .class-screen .s-guess-img img { max-height: 40vh; }
+
+/* ---- 手機開「上課畫面」：QR Code 和代碼不要超出螢幕（2026-12-08）---- */
+@media (max-width: 700px) {
+  .class-screen { font-size: 15px; padding: 10px 12px; min-height: 0; }
+  .class-screen .screen-top { flex-wrap: wrap; gap: 2px 10px; }
+  .class-screen .s-join { flex-direction: column; gap: 10px; text-align: center; }
+  .class-screen .s-join .qr { padding: 8px; }
+  .class-screen .s-join .qr svg { width: min(56vw, 220px); height: auto; }
+  .class-screen .s-code { font-size: 2em; }
+}
+.join-banner { border: 2px solid var(--ok, #2e8b57); }
