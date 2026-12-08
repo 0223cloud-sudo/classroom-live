@@ -16,6 +16,7 @@ export function initTextSize(key, mount, { baseWidth = 1200, min = 1.15 } = {}) 
   const apply = () => {
     const scale = current();
     document.documentElement.style.zoom = scale;
+    document.documentElement.style.setProperty("--zoom", scale); // CSS 用 100vh 算高度時要除掉放大倍數
     if (label) label.textContent = Math.round(scale * 100) + "%" + (manual ? "" : " 自動");
   };
   const step = (dir) => {

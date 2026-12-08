@@ -86,6 +86,8 @@ export function createPad() {
 
   canvas.addEventListener("pointerdown", (e) => {
     if (!pad.enabled) return;
+    // 滑鼠／觸控板（Chromebook）：只有左鍵能畫；右鍵、兩指點按不畫
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
     if (e.pointerType === "pen") {
       penDown = true; lastPen = Date.now();
@@ -116,6 +118,8 @@ export function createPad() {
   canvas.addEventListener("lostpointercapture", end);
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
+  // 右鍵選單不要跳出來（Chromebook 觸控板兩指點按）
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   // iPad：避免畫圖時整頁跟著捲動或放大
   canvas.addEventListener("touchstart", (e) => { if (pad.enabled) e.preventDefault(); }, { passive: false });
 

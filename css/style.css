@@ -261,7 +261,7 @@ body.screen { background: #fbfaf7; font-size: 28px; overflow: hidden; }
 .pad-color.on { box-shadow: 0 0 0 3px var(--accent); }
 .pad-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pad-row .btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.pad canvas { display: block; width: 100%; height: auto; aspect-ratio: 10 / 7; background: #fff; border: 2px solid var(--line); border-radius: 12px; touch-action: none; cursor: crosshair; }
+.pad canvas { display: block; width: min(100%, calc((100vh / var(--zoom, 1) - 200px) * 10 / 7)); width: min(100%, calc((100dvh / var(--zoom, 1) - 200px) * 10 / 7)); min-width: min(100%, 420px); margin: 0 auto; height: auto; aspect-ratio: 10 / 7; background: #fff; border: 2px solid var(--line); border-radius: 12px; touch-action: none; cursor: crosshair; }
 .pad.locked .pad-tools { opacity: .4; pointer-events: none; }
 .pad.locked canvas { cursor: default; border-style: dashed; }
 .shared-img { width: 100%; border-radius: 8px; margin: 6px 0; background: #fff; }
