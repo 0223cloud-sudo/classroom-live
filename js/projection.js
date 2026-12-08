@@ -147,7 +147,7 @@ export async function renderScreen(root, s) {
     const many = (a.options || []).length > 5 || (a.left || []).length > 5;
     const side = `<div class="s-prompt">${esc(a.prompt)}</div><div style="font-size:.6em">${stateTag}</div>${opts}${match}${explain}`;
     body = a.image
-      ? `<div class="s-split"><div class="s-img"><img data-img="${esc(a.image)}" alt=""></div><div class="s-side ${many ? "many" : ""}">${side}</div></div>`
+      ? `<div class="s-split"><div class="s-side ${many ? "many" : ""}">${side}</div><div class="s-img"><img data-img="${esc(a.image)}" alt=""></div></div>`
       : `<div class="${many ? "many" : ""}">${side}</div>`;
   }
 
