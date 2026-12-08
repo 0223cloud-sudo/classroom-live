@@ -24,6 +24,7 @@ let code = (new URLSearchParams(location.search).get("s") || localStorage.getIte
 let unsubSession = null;
 let session = null;
 let renderKey = "";
+let lastHint = "";
 let mine = null;     // 我這一題已送出的答案
 let drawUnlocked = false; // 畫圖題送出後，學生按了「解除，再修改」
 let draft = { choice: null, text: "" };
@@ -185,6 +186,10 @@ async function onSession() {
   render();
   show("v-activity");
   loadMyVote(s.projection?.poll);
+  // 老師剛給提示：捲到提示那裡（學生自己的畫在上面，提示可能在畫面外）
+  const hint = s.projection?.mode === "guess" && !s.projection.text ? s.projection.hint || "" : "";
+  if (hint && hint !== lastHint) document.querySelector(".guess-hint")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  lastHint = hint;
 }
 
 // ---- 作答畫面 ----
@@ -414,9 +419,8 @@ function sharedHtml(s) {
       ${shown ? (pick === p.answer ? `<div class="status-bar ok">🎉 猜對了！</div>` : pick == null ? "" : `<div class="status-bar bad">猜錯了，正確是 ${LETTERS[p.answer]}</div>`)
         : pick == null ? `<div class="muted small">選一個你覺得對的句子 👆</div>` : `<div class="status-bar ok">✓ 已選 ${LETTERS[pick]}，老師公布前都可以改</div>`}` : "";
     return `<div class="shared"><div class="shared-head">📺 大螢幕：🤔 作品 ${p.no || ""}，這是哪一句？</div>
-      <div class="shared-card"><img class="shared-img" data-img="${esc(p.img)}" alt="">
+      <div class="shared-card">${p.hint && !p.text ? `<div class="guess-hint" style="margin:0 0 8px">💡 提示：${esc(p.hint)}</div>` : ""}<img class="shared-img" data-img="${esc(p.img)}" alt="">
         ${opts}
-        ${p.hint && !p.text ? `<div class="guess-hint">💡 提示：${esc(p.hint)}</div>` : ""}
         ${p.text ? `<div class="guess-ans">📖 ${esc(p.text)}</div>` : p.choices ? "" : `<div class="muted small">想一想，等老師問你 🙋</div>`}
         ${p.who ? `<div class="lbl">畫的人：${esc(p.who)}</div>` : ""}</div></div>`;
   }
