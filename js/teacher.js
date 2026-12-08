@@ -436,7 +436,9 @@ async function enterSession(code, presetSession, presetLesson) {
   const rosterP = getDocs(query(collection(db, "profiles"), where("classId", "==", session.classId)));
   live.lesson = (await lessonP) || { title: session.lessonTitle, activities: [] };
   // 名單只用來顯示還沒加入的同學姓名，不必等它
-  rosterP.then((r) => { live.roster = r.docs.map((d) => ({ uid: d.id, ...d.data() })); renderLiveBody(); })
+  rosterP.then((r) => { live.roster = r.docs.map((d) => ({ uid: d.id, ...d.data() }))
+    // 同一座號有學生自己登記的，優先用它（老師手動加入的排後面）
+    .sort((a, b) => (a.manual ? 1 : 0) - (b.manual ? 1 : 0)); renderLiveBody(); })
     .catch(() => {});
   live.roster = [];
   live.selected = [];
@@ -1775,6 +1777,27 @@ async function renderGallery() {
   });
 }
 
+// 班級名單：老師手動加入的學生（還沒用平板登記過），文件 ID 固定成 m_班級_座號，同一座號再加一次就是改名字
+let openClassId = null;
+const manualId = (classId, seat) => `m_${classId}_${seat}`;
+function parseStudents(text) {
+  const out = [], bad = [];
+  text.split(/\n/).map((l) => l.trim()).filter(Boolean).forEach((l) => {
+    const m = l.match(/^(\d{1,2})\s*(?:號)?[\s,，、.．\t]*(.+)$/);
+    const seat = m ? parseInt(m[1], 10) : NaN, name = m ? m[2].trim() : "";
+    if (seat >= 1 && seat <= 60 && name && name.length <= 20) out.push({ seat, name });
+    else bad.push(l);
+  });
+  return { out, bad };
+}
+async function addManualStudents(c, list) {
+  const b = writeBatch(db);
+  list.forEach(({ seat, name }) => b.set(doc(db, "profiles", manualId(c.id, seat)), {
+    classId: c.id, className: c.name, seat, name, email: "", manual: true, updatedAt: serverTimestamp(),
+  }));
+  await b.commit();
+}
+
 async function renderClasses() {
   const root = $("#tab-classes");
   const ps = await getDocs(collection(db, "profiles"));
@@ -1785,12 +1808,23 @@ async function renderClasses() {
       <button class="btn" id="cls-add">新增班級</button></div>
     ${classes.map((c) => {
       const list = profiles.filter((p) => p.classId === c.id).sort((a, b) => a.seat - b.seat);
-      return `<details class="list-item" style="display:block">
+      return `<details class="list-item" style="display:block" data-cls="${c.id}" ${openClassId === c.id ? "open" : ""}>
         <summary class="row" style="cursor:pointer"><b class="grow">${esc(c.name)}</b><span class="muted">${list.length} 位學生</span>
           <button class="btn danger sm" data-delcls="${c.id}">刪除班級</button></summary>
         <div style="margin-top:8px">${list.map((p) => `<div class="row small" style="padding:4px 0">
-          <span style="width:3em">${p.seat} 號</span><span class="grow">${esc(p.name)} <span class="muted">${esc(p.email || "（座號登入）")}</span></span>
+          <span style="width:3em">${p.seat} 號</span><span class="grow">${esc(p.name)} <span class="muted">${p.manual ? "（老師手動加入）" : esc(p.email || "（座號登入）")}</span></span>
           <button class="btn ghost sm" data-delp="${p.uid}">移除</button></div>`).join("") || `<p class="muted small">還沒有學生登記</p>`}</div>
+        <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap">
+          <span class="small muted">手動加入：</span>
+          <input type="number" min="1" max="60" placeholder="座號" data-mseat="${c.id}" style="width:5.5em">
+          <input type="text" maxlength="20" placeholder="姓名" data-mname="${c.id}" class="grow" style="width:auto;min-width:8em">
+          <button class="btn sm" data-madd="${c.id}">＋ 加入</button>
+        </div>
+        <details style="margin-top:6px"><summary class="small muted" style="cursor:pointer">一次加入很多位（貼上名單）</summary>
+          <p class="small muted" style="margin:6px 0">一行一位，座號在前、姓名在後，例如「1 王小明」。可以從 Excel 或 Google 試算表直接複製兩欄貼上。同一個座號已經有手動加入的，會改成新的姓名。</p>
+          <textarea data-mbulk="${c.id}" style="min-height:140px" placeholder="1 王小明&#10;2 李小華"></textarea>
+          <button class="btn sm" data-mbulkadd="${c.id}" style="margin-top:6px">全部加入</button>
+        </details>
       </details>`;
     }).join("") || `<p class="muted">還沒有班級</p>`}
   </div>
@@ -1811,6 +1845,42 @@ async function renderClasses() {
     if (!confirm(`刪除班級「${c.name}」？（學生資料保留，可用「新學年」清除）`)) return;
     await deleteDoc(doc(db, "classes", c.id));
     await reloadData(); renderClasses();
+  });
+  root.querySelectorAll("details[data-cls]").forEach((d) => d.addEventListener("toggle", () => {
+    if (d.open) openClassId = d.dataset.cls; else if (openClassId === d.dataset.cls) openClassId = null;
+  }));
+  const saveManual = async (c, list, btn) => {
+    const taken = list.filter(({ seat }) => profiles.some((p) => p.classId === c.id && p.seat === seat && !p.manual));
+    if (taken.length && !confirm(`${taken.map((t) => `${t.seat} 號`).join("、")}已經有學生自己登記了，還要再手動加入嗎？\n（座位表會以學生自己登記的為準）`)) return false;
+    btn.disabled = true;
+    try {
+      await addManualStudents(c, list);
+      openClassId = c.id;
+      toast(`已加入 ${list.length} 位學生`);
+      renderClasses();
+      return true;
+    } catch (e) {
+      btn.disabled = false;
+      toast("加入失敗：" + (e.code === "permission-denied" ? "Firebase 的安全規則還沒更新（見說明）" : (e.code || e.message)));
+      return false;
+    }
+  };
+  root.querySelectorAll("[data-madd]").forEach((b) => b.onclick = () => {
+    const c = classes.find((x) => x.id === b.dataset.madd);
+    const seat = parseInt($(`[data-mseat="${c.id}"]`, root).value, 10);
+    const name = $(`[data-mname="${c.id}"]`, root).value.trim();
+    if (!(seat >= 1 && seat <= 60)) return toast("座號請填 1～60");
+    if (!name) return toast("請填姓名");
+    saveManual(c, [{ seat, name }], b);
+  });
+  root.querySelectorAll("[data-mbulkadd]").forEach((b) => b.onclick = () => {
+    const c = classes.find((x) => x.id === b.dataset.mbulkadd);
+    const { out, bad } = parseStudents($(`[data-mbulk="${c.id}"]`, root).value);
+    if (!out.length) return toast("沒有讀到名單，請一行一位，例如「1 王小明」");
+    const seats = new Set(out.map((x) => x.seat));
+    if (seats.size !== out.length) return toast("名單裡有重複的座號，請檢查");
+    if (bad.length && !confirm(`這幾行看不懂，會略過：\n${bad.slice(0, 8).join("\n")}${bad.length > 8 ? "\n…" : ""}\n\n其他 ${out.length} 位要加入嗎？`)) return;
+    saveManual(c, out, b);
   });
   root.querySelectorAll("[data-delp]").forEach((b) => b.onclick = async () => {
     if (!confirm("移除這位學生的登記資料？")) return;

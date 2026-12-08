@@ -39,6 +39,12 @@ service cloud.firestore {
         && request.resource.data.seat >= 1 && request.resource.data.seat <= 60
         && request.resource.data.name is string
         && request.resource.data.name.size() <= 20;
+      // 老師在「班級」分頁手動加入的學生（文件 ID 是 m_班級_座號）
+      allow create, update: if isTeacher()
+        && request.resource.data.seat is int
+        && request.resource.data.seat >= 1 && request.resource.data.seat <= 60
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 20;
       allow delete: if isTeacher();
     }
 
