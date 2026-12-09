@@ -3,7 +3,7 @@ import {
   auth, db, doc, getDoc, getDocFromServer, setDoc, updateDoc as fbUpdateDoc, deleteDoc, addDoc, collection, query, where,
   getDocs, onSnapshot, serverTimestamp, writeBatch, onAuthStateChanged, signOut,
   signInGoogle, isTeacher, uploadImage, resolveImage, esc, $, LETTERS, studentUrl,
-  groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf, watchVersion, keepAwake,
+  groupOfSeat, onTick, timerHtml, runTransaction, isRandomDraw, drawGroupsOf, watchVersion, keepAwake, cacheImage,
 } from "./firebase.js";
 import { renderScreen, qrSvg } from "./projection.js";
 import { initTextSize } from "./textsize.js";
@@ -243,7 +243,6 @@ async function guessShow(uid) {
     if (!pool.length) pool = all;
     r = pool[Math.floor(Math.random() * pool.length)];
   }
-  toast("準備投影…");
   const img = await drawingRef(r);
   const list = [...new Set([...seen, r.uid])];
   // 投影只放圖和編號；句子等按「公布句子」才寫上去（學生平板也查不到答案）
@@ -332,17 +331,27 @@ function setGroupPick(pageIdx, g, uid) {
   return updateDoc(doc(db, "sessions", live.code), { [`groupPick.${pageIdx}.${g}`]: uid });
 }
 // 學生的畫要給大螢幕、其他學生看：複製一份到 images（結束課堂時一起刪除）
+// 學生的畫 → 圖片編號。不等上傳完成就回傳（以前要等兩趟網路才開始投影，學校網路慢時很明顯）。
+// 同一台裝置的寫入會照順序送到資料庫，所以投影畫面收到「換畫」時，圖已經先存好了。
 async function drawingRef(r) {
   const key = `${r.index}_${r.uid}`, t = r.at?.seconds || 0;
   const known = (live.session.drawRefs || {})[key];
-  if (known && known.t === t) return known.ref;
-  const d = await addDoc(collection(db, "images"), {
-    data: r.drawing, name: `畫圖題 ${r.seat} 號`, session: live.code, createdAt: serverTimestamp(),
-  });
-  const ref = "img:" + d.id;
+  if (known && known.t === t) { cacheImage(known.ref, r.drawing); return known.ref; }
+  const imgDoc = doc(collection(db, "images"));
+  const ref = "img:" + imgDoc.id;
+  cacheImage(ref, r.drawing); // 這台（常常就是鏡像投影的 iPad）馬上就有圖
   live.session.drawRefs = { ...(live.session.drawRefs || {}), [key]: { ref, t } };
-  await updateDoc(doc(db, "sessions", live.code), { [`drawRefs.${key}`]: { ref, t } });
+  setDoc(imgDoc, { data: r.drawing, name: `畫圖題 ${r.seat} 號`, session: live.code, createdAt: serverTimestamp() })
+    .catch((e) => toast("圖片上傳失敗：" + (e.code || e.message)));
+  updateDoc(doc(db, "sessions", live.code), { [`drawRefs.${key}`]: { ref, t } }).catch(() => {});
   return ref;
+}
+// 手上已有的學生畫（這一頁的作答）先放進圖片快取：用手機遙控時，鏡像的 iPad 也不用再下載
+function cacheKnownDrawings(s) {
+  for (const [key, v] of Object.entries(s?.drawRefs || {})) {
+    const r = live.responses.find((x) => `${x.index}_${x.uid}` === key && x.drawing);
+    if (r && v?.ref) cacheImage(v.ref, r.drawing);
+  }
 }
 // 換頁時：猜句子的題目放上那一組的畫；長卷放上各組的畫
 async function addDrawContent(i, act) {
@@ -497,6 +506,8 @@ async function enterSession(code, presetSession, presetLesson) {
     : getDoc(doc(db, "lessons", session.lessonId)).then((ls) => ls.exists() ? ls.data() : null);
   const rosterP = getDocs(query(collection(db, "profiles"), where("classId", "==", session.classId)));
   live.lesson = (await lessonP) || { title: session.lessonTitle, activities: [] };
+  // 先把這堂課所有題目的圖片下載好，換頁時投影馬上出現
+  setTimeout(() => (live.lesson.activities || []).forEach((a) => { if (a.image) resolveImage(a.image).catch(() => {}); }), 1500);
   // 名單只用來顯示還沒加入的同學姓名，不必等它
   rosterP.then((r) => { live.roster = r.docs.map((d) => ({ uid: d.id, ...d.data() }))
     // 同一座號有學生自己登記的，優先用它（老師手動加入的排後面）
@@ -511,17 +522,18 @@ async function enterSession(code, presetSession, presetLesson) {
     if (live.session && live.respIndex === data.index && JSON.stringify(data) === JSON.stringify(live.session)) return;
     live.session = data;
     if (live.respIndex !== live.session.index) subscribeResponses();
+    cacheKnownDrawings(data);
     renderLiveBody();
     syncEmbed();
     scheduleDeals();
   };
   live.unsubs.push(onSnapshot(doc(db, "sessions", code), applySession));
   // 備援：iPad 鏡像投影時常常放著沒人碰，即時連線可能變慢或斷掉（手機按了、學生都換了，iPad 還沒換）。
-  // 每 4 秒主動向資料庫問一次目前狀態，最多慢 4 秒。
+  // 每 2.5 秒主動向資料庫問一次目前狀態，最多慢 2.5 秒。
   const poll = setInterval(() => {
     if (document.hidden || live.code !== code) return;
     getDocFromServer(doc(db, "sessions", code)).then(applySession).catch(() => {});
-  }, 4000);
+  }, 2500);
   live.unsubs.push(() => clearInterval(poll));
   live.unsubs.push(onSnapshot(collection(db, "sessions", code, "members"), (qs) => {
     live.members = qs.docs.map((d) => d.data());
@@ -555,6 +567,7 @@ function subscribeResponses() {
     query(collection(db, "sessions", live.code, "responses"), where("index", "==", live.respIndex)),
     (qs) => {
       live.responses = qs.docs.map((d) => d.data());
+      cacheKnownDrawings(live.session);
       renderLiveBody();
       scheduleProjectionStats();
     });
@@ -707,7 +720,6 @@ async function setProjection(mode, opts = {}) {
     proj.kind = opts.kind || "picked";
     const isDraw = s.activity.type === "draw";
     const rs = live.selected.map((uid) => live.responses.find((r) => r.uid === uid)).filter(Boolean);
-    if (isDraw && rs.length) toast("準備投影學生的畫…");
     const imgs = isDraw ? await Promise.all(rs.map((r) => (r.drawing ? drawingRef(r) : ""))) : [];
     proj.items = rs
       .map((r, i) => ({

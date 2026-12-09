@@ -37,6 +37,10 @@ export function isTeacher(user) {
 const imageCache = new Map();
 
 // 活動裡的圖片欄位可以是網址，或是 "img:文件ID"
+// 已經有圖的資料（例如老師手上已有學生的畫）：先放進快取，投影時不用再下載
+export function cacheImage(ref, url) {
+  if (ref && ref.startsWith("img:") && url) imageCache.set(ref.slice(4), url);
+}
 export async function resolveImage(ref) {
   if (!ref) return "";
   if (!ref.startsWith("img:")) return ref;

@@ -75,12 +75,12 @@
           : all.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))[0];
         follow(s ? s.code : null);
       });
-      // 備援：即時連線變慢或斷掉時，每 4 秒主動問一次
+      // 備援：即時連線變慢或斷掉時，每 2.5 秒主動問一次
       const poll = setInterval(async () => {
         if (document.hidden || !cur) return;
         const d = await getDocFromServer(doc(db, "sessions", cur)).catch(() => null);
         if (d && d.exists()) renderScreen($("#root"), d.data().active ? d.data() : null);
-      }, 4000);
+      }, 2500);
       unsub = () => { unsubQ(); if (unsubDoc) unsubDoc(); clearInterval(poll); cur = null; };
       // 電腦睡著又醒來：馬上重新讀一次，不用等自動重新連線
       document.addEventListener("visibilitychange", async () => {
